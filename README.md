@@ -1,1 +1,1 @@
-[Backend](https://github.com/ragam20/api-lockbox)
+[Frontend](https://github.com/ragam20/lockbox)
