@@ -9,8 +9,8 @@ type User struct {
 	PublicImgID      *string
 	ImgURL           *string
 	MasterKeySalt    string
-	AuthVerifier     string
-	AuthVerifierSalt string
+	AuthVerifier     *string
+	AuthVerifierSalt *string
 	EmailVerified    bool
 	UpdatedAt        time.Time
 	CreatedAt        time.Time

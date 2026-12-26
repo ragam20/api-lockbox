@@ -81,13 +81,13 @@ func (s *registration) Execute(ctx context.Context, input authapp.RegisterInput)
 	}
 
 	user := authdomain.User{
-		ID:               s.idGen.NewID(),
-		Email:            input.Email,
-		Name:             input.Name,
-		MasterKeySalt:    input.MasterKeySalt,
-		AuthVerifier:     input.AuthVerifier,
-		AuthVerifierSalt: input.AuthVerifierSalt,
-		EmailVerified:    true,
+		ID:            s.idGen.NewID(),
+		Email:         input.Email,
+		Name:          input.Name,
+		MasterKeySalt: input.MasterKeySalt,
+		// AuthVerifier:     input.AuthVerifier,
+		// AuthVerifierSalt: input.AuthVerifierSalt,
+		EmailVerified: true,
 	}
 
 	if err := s.txManager.WithinTransaction(ctx, func(tx *gorm.DB) error {

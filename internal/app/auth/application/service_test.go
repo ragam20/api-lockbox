@@ -17,12 +17,13 @@ import (
 )
 
 func TestLoginRejectsInvalidVerifier(t *testing.T) {
+	authVerifier := "correct-verifier"
 	service := &authService{
 		authRepo: &mockAuthRepo{
 			user: domain.User{
 				ID:           1,
 				Email:        "user@example.com",
-				AuthVerifier: "correct-verifier",
+				AuthVerifier: &authVerifier,
 			},
 		},
 		tokenManager: &mockTokenManager{},

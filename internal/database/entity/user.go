@@ -17,8 +17,8 @@ type UserEntity struct {
 
 	MasterKeySalt string `gorm:"type:text;not null"`
 
-	AuthVerifier     string `gorm:"type:text;not null"`
-	AuthVerifierSalt string `gorm:"type:text;not null"`
+	AuthVerifier     *string `gorm:"type:text"`
+	AuthVerifierSalt *string `gorm:"type:text"`
 
 	CreatedAt time.Time
 	UpdatedAt time.Time

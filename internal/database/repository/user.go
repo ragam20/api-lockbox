@@ -79,6 +79,12 @@ func (r *userRepository) GetUser(ctx context.Context, userID int64) (userdomain.
 		return userdomain.User{}, err
 	}
 
+	var authVerifier string
+	if e.AuthVerifierSalt == nil {
+		return userdomain.User{}, user.ErrUserNotFound
+	}
+
+	authVerifier = *e.AuthVerifierSalt
 	return userdomain.User{
 		ID:               e.ID,
 		Name:             e.Name,
@@ -86,7 +92,7 @@ func (r *userRepository) GetUser(ctx context.Context, userID int64) (userdomain.
 		ImgURL:           e.ImgURL,
 		Email:            e.Email,
 		EmailVerified:    e.EmailVerified,
-		AuthVerifierSalt: e.AuthVerifierSalt,
+		AuthVerifierSalt: authVerifier,
 		MasterKeySalt:    e.MasterKeySalt,
 		CreatedAt:        e.CreatedAt,
 		UpdatedAt:        e.UpdatedAt,

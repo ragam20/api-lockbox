@@ -197,7 +197,12 @@ func (s *authService) Login(ctx context.Context, loginInput LoginInput) (bool, e
 		return false, response.InternalServerError(err.Error())
 	}
 
-	if !internal.VerifyPassword([]byte(loginInput.Verifier), []byte(user.AuthVerifier)) {
+	var authVerifier string
+	if user.AuthVerifier != nil {
+		authVerifier = *user.AuthVerifier
+	}
+
+	if !internal.VerifyPassword([]byte(loginInput.Verifier), []byte(authVerifier)) {
 		return false, response.BadRequestError(auth.ErrInvalidCredential.Error(), "invalid credentials")
 	}
 
