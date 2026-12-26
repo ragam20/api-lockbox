@@ -20,6 +20,8 @@ type UserEntity struct {
 	AuthVerifier     *string `gorm:"type:text"`
 	AuthVerifierSalt *string `gorm:"type:text"`
 
+	RegistrationRecord []byte `gorm:"type:bytea"`
+
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -30,16 +32,17 @@ func (UserEntity) TableName() string {
 
 func (e UserEntity) ToDomainUser() domain.User {
 	return domain.User{
-		ID:               e.ID,
-		Name:             e.Name,
-		Email:            e.Email,
-		EmailVerified:    e.EmailVerified,
-		PublicImgID:      e.PublicImgID,
-		ImgURL:           e.ImgURL,
-		MasterKeySalt:    e.MasterKeySalt,
-		AuthVerifier:     e.AuthVerifier,
-		AuthVerifierSalt: e.AuthVerifierSalt,
-		CreatedAt:        e.CreatedAt,
-		UpdatedAt:        e.UpdatedAt,
+		ID:                 e.ID,
+		Name:               e.Name,
+		Email:              e.Email,
+		EmailVerified:      e.EmailVerified,
+		PublicImgID:        e.PublicImgID,
+		ImgURL:             e.ImgURL,
+		MasterKeySalt:      e.MasterKeySalt,
+		AuthVerifier:       e.AuthVerifier,
+		AuthVerifierSalt:   e.AuthVerifierSalt,
+		RegistrationRecord: e.RegistrationRecord,
+		CreatedAt:          e.CreatedAt,
+		UpdatedAt:          e.UpdatedAt,
 	}
 }

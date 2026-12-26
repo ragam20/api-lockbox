@@ -3,17 +3,18 @@ package domain
 import "time"
 
 type User struct {
-	ID               int64
-	Email            string
-	Name             string
-	PublicImgID      *string
-	ImgURL           *string
-	MasterKeySalt    string
-	AuthVerifier     *string
-	AuthVerifierSalt *string
-	EmailVerified    bool
-	UpdatedAt        time.Time
-	CreatedAt        time.Time
+	ID                 int64
+	Email              string
+	Name               string
+	PublicImgID        *string
+	ImgURL             *string
+	MasterKeySalt      string
+	AuthVerifier       *string
+	AuthVerifierSalt   *string
+	RegistrationRecord []byte
+	EmailVerified      bool
+	UpdatedAt          time.Time
+	CreatedAt          time.Time
 }
 
 type ArgonConfig struct {
