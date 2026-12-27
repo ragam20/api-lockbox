@@ -13,7 +13,17 @@ services:
       migrate:
         condition: service_completed_successfully
 
+    volumes:
+      - type: bind
+        source: ${OPAQUE_SETUP_PATH:-./.secret/opaque-setup}
+        target: /run/secrets/opaque-setup
+        read_only: true
+        bind:
+          create_host_path: false
+
     environment:
+      OPAQUE_SERVER_ID: ${OPAQUE_SERVER_ID:-lockbox}
+      OPAQUE_SETUP_PATH: /run/secrets/opaque-setup
       APP_ALLOWED_ORIGINS: ${APP_ALLOWED_ORIGINS}
       APP_ENV: ${APP_ENV}
       APP_LOG_LEVEL: ${APP_LOG_LEVEL}

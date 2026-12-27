@@ -286,6 +286,16 @@ func (c *mockCache) Get(ctx context.Context, key string) (string, error) {
 	return value, nil
 }
 
+func (c *mockCache) GetOrSetForSession(ctx context.Context, sessionKey, key, value string) (string, error) {
+	if c.data[sessionKey] == "" {
+		return "", redis.Nil
+	}
+	if _, ok := c.data[key]; !ok {
+		c.data[key] = value
+	}
+	return c.data[key], nil
+}
+
 func (c *mockCache) GetDel(ctx context.Context, key string) (string, error) {
 	value, ok := c.data[key]
 	if !ok {

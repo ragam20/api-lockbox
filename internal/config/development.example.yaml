@@ -8,6 +8,8 @@ app:
   frontend_url: http://localhost:5173
   allowed_origins:
     - http://localhost:5173
+  opaque_server_id: "lockbox"
+  opaque_setup_path: ".secret/opaque-setup"
 
 jwt:
   secret:

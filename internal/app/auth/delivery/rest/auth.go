@@ -41,6 +41,22 @@ func NewAuthHandler(
 	}
 }
 
+func (h *AuthHandler) RegistrationStart(c *gin.Context) {
+	var req request.RegistrationStartRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		_ = c.Error(response.BadRequestError(apphttp.ErrTransport.Error(), "invalid request body"))
+		return
+	}
+
+	resp, err := h.authService.RegistrationStart(c.Request.Context(), req.Session, req.RegisterRequest)
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+
+	response.Success(c, http.StatusOK, "success", resp)
+}
+
 func (h *AuthHandler) RequestOTP(c *gin.Context) {
 	var req request.RequestOTPRequest
 	if err := c.ShouldBindJSON(&req); err != nil {

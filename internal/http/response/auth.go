@@ -1,5 +1,9 @@
 package response
 
+type RegistrationStartResponse struct {
+	RegistrationResponse []byte `json:"registrationResponse"`
+}
+
 type RequestOTPResponse struct {
 	ExpiresIn int `json:"expiresIn"`
 }

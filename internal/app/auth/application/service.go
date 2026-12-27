@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"lockbox/internal/idgen"
 	"lockbox/internal/smtp"
 
+	"github.com/bytemare/opaque"
 	"gorm.io/gorm"
 )
 
@@ -37,6 +39,7 @@ const (
 
 type (
 	AuthService interface {
+		RegistrationStart(ctx context.Context, session string, registerRequest []byte) (response.RegistrationStartResponse, error)
 		RequestOTP(ctx context.Context, email string) (response.RequestOTPResponse, error)
 		VerifyOTP(ctx context.Context, input VerifyOTPInput) (response.VerifyOTPResponse, error)
 		Logout(ctx context.Context, userID int64, token string)
@@ -55,6 +58,7 @@ type (
 		jwtCfg       *config.JWTConfig
 		idGen        idgen.IDGenerator
 		tokenManager auth.TokenManager
+		opaqueServer *opaque.Server
 	}
 )
 
@@ -67,6 +71,7 @@ func NewAuthService(
 	jwtCfg *config.JWTConfig,
 	idGen idgen.IDGenerator,
 	tokenManager auth.TokenManager,
+	opaqueServer *opaque.Server,
 ) AuthService {
 	return &authService{
 		txManager:    txManager,
@@ -77,7 +82,43 @@ func NewAuthService(
 		jwtCfg:       jwtCfg,
 		idGen:        idGen,
 		tokenManager: tokenManager,
+		opaqueServer: opaqueServer,
 	}
+}
+
+func (s *authService) RegistrationStart(ctx context.Context, session string, registerRequest []byte) (response.RegistrationStartResponse, error) {
+	session = strings.TrimSpace(session)
+	if session == "" {
+		return response.RegistrationStartResponse{}, response.BadRequestError(auth.ErrSessionRequired.Error(), "register session is required")
+	}
+
+	req, err := s.opaqueServer.Deserialize.RegistrationRequest(registerRequest)
+	if err != nil || req.BlindedMessage.IsIdentity() {
+		return response.RegistrationStartResponse{}, response.BadRequestError(auth.ErrValidation.Error(), "invalid OPAQUE registration request")
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, externalResourceTimeout)
+	defer cancel()
+
+	userID, err := s.cache.GetOrSetForSession(
+		ctx,
+		s.tokenManager.RegisterSessionKey(session),
+		"register_user_id:"+session,
+		strconv.FormatInt(s.idGen.NewID(), 10),
+	)
+	if err != nil {
+		if cache.IsMiss(err) {
+			return response.RegistrationStartResponse{}, response.BadRequestError(auth.ErrSessionExpired.Error(), "register session is invalid or expired")
+		}
+		return response.RegistrationStartResponse{}, response.InternalServerError("failed to reserve registration user ID")
+	}
+
+	result, err := s.opaqueServer.RegistrationResponse(req, []byte(userID), nil)
+	if err != nil {
+		return response.RegistrationStartResponse{}, response.InternalServerError("failed to create OPAQUE registration response")
+	}
+
+	return response.RegistrationStartResponse{RegistrationResponse: result.Serialize()}, nil
 }
 
 func (s *authService) RequestOTP(ctx context.Context, email string) (response.RequestOTPResponse, error) {

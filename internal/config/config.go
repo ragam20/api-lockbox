@@ -11,6 +11,8 @@ type AppConfig struct {
 	GlobalRequestTimeout time.Duration `mapstructure:"global_request_timeout"`
 	AllowedOrigins       []string      `mapstructure:"allowed_origins"`
 	FrontendURL          string        `mapstructure:"frontend_url"`
+	OpaqueServerID       string        `mapstructure:"opaque_server_id"`
+	OpaqueSetupPath      string        `mapstructure:"opaque_setup_path"`
 }
 
 type StorageConfig struct {

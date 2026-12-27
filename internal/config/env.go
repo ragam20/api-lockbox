@@ -40,6 +40,10 @@ func NewEnv() (*Env, error) {
 	return env, nil
 }
 
+func NewOpaqueSetupEnv() (*Env, error) {
+	return loadEnv([]string{"app.opaque_server_id", "app.opaque_setup_path"})
+}
+
 func NewMigrationEnv() (*Env, error) {
 	env, err := loadEnv(getMigrationKeys())
 	if err != nil {
@@ -83,7 +87,7 @@ func loadEnv(keys []string) (*Env, error) {
 
 	v := viper.New()
 
-	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+	v.SetEnvKeyReplacer(strings.NewReplacer("APP.OPAQUE_", "OPAQUE_", ".", "_"))
 	v.AutomaticEnv()
 
 	setDefaults(v)
@@ -95,9 +99,8 @@ func loadEnv(keys []string) (*Env, error) {
 		v.AddConfigPath(".")
 
 		if err := v.ReadInConfig(); err != nil {
-			var notFound viper.ConfigFileNotFoundError
 
-			if !errors.As(err, &notFound) {
+			if _, ok := errors.AsType[viper.ConfigFileNotFoundError](err); !ok {
 				return nil, fmt.Errorf("read development config: %w", err)
 			}
 
@@ -179,6 +182,9 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("app.allowed_origins", []string{"http://localhost:5173"})
 	v.SetDefault("app.frontend_url", "http://localhost:5173")
 
+	v.SetDefault("app.opaque_server_id", "lockbox")
+	v.SetDefault("app.opaque_setup_path", ".secret/opaque-setup")
+
 	v.SetDefault("jwt.refresh_exp", 168*time.Hour)
 	v.SetDefault("jwt.expired", 15*time.Minute)
 
@@ -213,6 +219,9 @@ func getKeys() []string {
 		"app.global_request_timeout",
 		"app.version",
 		"app.frontend_url",
+
+		"app.opaque_server_id",
+		"app.opaque_setup_path",
 
 		"jwt.secret",
 		"jwt.expired",

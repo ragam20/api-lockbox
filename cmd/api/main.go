@@ -27,6 +27,7 @@ import (
 	"lockbox/internal/http/server"
 	"lockbox/internal/idgen"
 	"lockbox/internal/logger"
+	"lockbox/internal/security"
 	"lockbox/internal/smtp"
 	"lockbox/internal/storage/cloudinary"
 
@@ -55,6 +56,7 @@ func main() {
 		fx.Provide(
 			idgen.NewIDGen,
 			logger.NewLogger,
+			security.LoadOpaqueSetup,
 
 			smtp.NewSMTPConfig,
 			smtp.NewMailService,

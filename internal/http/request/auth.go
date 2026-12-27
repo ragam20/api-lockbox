@@ -1,5 +1,10 @@
 package request
 
+type RegistrationStartRequest struct {
+	Session         string `json:"session" binding:"required"`
+	RegisterRequest []byte `json:"registerRequest" binding:"required"`
+}
+
 type LoginRequest struct {
 	Email    string `json:"email" binding:"required,email"`
 	Verifier string `json:"verifier" binding:"required"`
