@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"lockbox/internal/app/auth"
 	authapp "lockbox/internal/app/auth/application"
@@ -18,6 +20,7 @@ import (
 	"lockbox/internal/http/response"
 	"lockbox/internal/idgen"
 
+	"github.com/bytemare/opaque"
 	"gorm.io/gorm"
 )
 
@@ -32,6 +35,7 @@ type registration struct {
 	cache        cache.Store
 	idGen        idgen.IDGenerator
 	tokenManager auth.TokenManager
+	opaqueServer *opaque.Server
 }
 
 func NewRegistration(
@@ -41,6 +45,7 @@ func NewRegistration(
 	cache cache.Store,
 	idGen idgen.IDGenerator,
 	tokenManager auth.TokenManager,
+	opaqueServer *opaque.Server,
 ) Registration {
 	return &registration{
 		txManager:    txManager,
@@ -49,11 +54,11 @@ func NewRegistration(
 		cache:        cache,
 		idGen:        idGen,
 		tokenManager: tokenManager,
+		opaqueServer: opaqueServer,
 	}
 }
 
 func (s *registration) Execute(ctx context.Context, input authapp.RegisterInput) (*authdomain.User, error) {
-	input.Email = normalizeEmail(input.Email)
 	input.Name = strings.TrimSpace(input.Name)
 	input.Session = strings.TrimSpace(input.Session)
 
@@ -61,18 +66,32 @@ func (s *registration) Execute(ctx context.Context, input authapp.RegisterInput)
 		return nil, err
 	}
 
-	sessionEmail, err := s.cache.Get(ctx, s.tokenManager.RegisterSessionKey(input.Session))
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	sessionKey := s.tokenManager.RegisterSessionKey(input.Session)
+	userIDKey := s.tokenManager.RegisterUserIDKey(input.Session)
+	sessionEmail, err := s.sessionValue(ctx, sessionKey)
 	if err != nil {
-		if cache.IsMiss(err) {
-			return nil, response.BadRequestError(auth.ErrSessionExpired.Error(), "register session is invalid or expired")
-		}
-		return nil, response.InternalServerError("failed to validate register session")
+		return nil, err
 	}
-	if sessionEmail != input.Email {
-		return nil, response.ForbiddenError("register session email mismatch")
+	reservedID, err := s.sessionValue(ctx, userIDKey)
+	if err != nil {
+		return nil, err
 	}
 
-	exists, err := s.authRepo.EmailExists(ctx, input.Email)
+	// The decimal user ID must match the OPAQUE credential identifier used at registration start.
+	userID, err := strconv.ParseInt(reservedID, 10, 64)
+	if err != nil || userID <= 0 || strconv.FormatInt(userID, 10) != reservedID {
+		return nil, response.InternalServerError("invalid registration user ID")
+	}
+
+	record, err := s.opaqueServer.Deserialize.RegistrationRecord(input.RegistrationRecord)
+	if err != nil || record.ClientPublicKey.IsIdentity() {
+		return nil, response.BadRequestError(auth.ErrValidation.Error(), "invalid OPAQUE registration record")
+	}
+
+	exists, err := s.authRepo.EmailExists(ctx, sessionEmail)
 	if err != nil {
 		return nil, response.InternalServerError("failed to check email")
 	}
@@ -81,13 +100,12 @@ func (s *registration) Execute(ctx context.Context, input authapp.RegisterInput)
 	}
 
 	user := authdomain.User{
-		ID:            s.idGen.NewID(),
-		Email:         input.Email,
-		Name:          input.Name,
-		MasterKeySalt: input.MasterKeySalt,
-		// AuthVerifier:     input.AuthVerifier,
-		// AuthVerifierSalt: input.AuthVerifierSalt,
-		EmailVerified: true,
+		ID:                 userID,
+		Email:              sessionEmail,
+		Name:               input.Name,
+		MasterKeySalt:      input.MasterKeySalt,
+		RegistrationRecord: input.RegistrationRecord,
+		EmailVerified:      true,
 	}
 
 	if err := s.txManager.WithinTransaction(ctx, func(tx *gorm.DB) error {
@@ -95,52 +113,53 @@ func (s *registration) Execute(ctx context.Context, input authapp.RegisterInput)
 		vaultRepo := s.vaultRepo.WithTx(tx)
 
 		if err := authRepo.CreateUser(ctx, user); err != nil {
-			return auth.ErrFailedRegister
+			if errors.Is(err, gorm.ErrDuplicatedKey) {
+				return auth.ErrEmailAlreadyExists
+			}
+			return err
 		}
 
 		argonConfig := vaultdomain.NewDefaultArgonConfig(s.idGen.NewID())
 		if err := vaultRepo.CreateArgonConfig(ctx, argonConfig, user.ID); err != nil {
-			return auth.ErrFailedRegister
+			return err
 		}
 
 		vaultData := vaultdomain.NewDefaultVault(s.idGen.NewID(), input.VaultKeySalt)
-		if err := vaultRepo.CreateVault(ctx, vaultData, user.ID); err != nil {
-			return auth.ErrFailedRegister
-		}
-
-		return nil
+		return vaultRepo.CreateVault(ctx, vaultData, user.ID)
 	}); err != nil {
-		if errors.Is(err, auth.ErrFailedRegister) {
-			return nil, response.BadRequestError(auth.ErrFailedRegister.Error(), "failed to register")
+		if errors.Is(err, auth.ErrEmailAlreadyExists) {
+			return nil, response.NewAppErr(http.StatusConflict, auth.ErrEmailAlreadyExists.Error(), "email already registered")
 		}
-		return nil, response.InternalServerError(err.Error())
+		return nil, response.NewAppErr(http.StatusInternalServerError, auth.ErrFailedRegister.Error(), "failed to register")
 	}
 
-	_ = s.cache.Del(ctx, s.tokenManager.RegisterSessionKey(input.Session))
+	_ = s.cache.Del(ctx, sessionKey, userIDKey)
 
 	return &user, nil
 }
 
-func normalizeEmail(email string) string {
-	return strings.ToLower(strings.TrimSpace(email))
+func (s *registration) sessionValue(ctx context.Context, key string) (string, error) {
+	value, err := s.cache.Get(ctx, key)
+	if cache.IsMiss(err) {
+		return "", response.BadRequestError(auth.ErrSessionExpired.Error(), "register session is invalid or expired")
+	}
+	if err != nil || strings.TrimSpace(value) == "" {
+		return "", response.InternalServerError("failed to read registration session")
+	}
+	return value, nil
 }
 
 func validateRegisterInput(input authapp.RegisterInput) error {
 	if input.Session == "" {
 		return response.BadRequestError(auth.ErrSessionRequired.Error(), "register session is required")
 	}
-	if input.Email == "" {
-		return response.BadRequestError(auth.ErrFieldEmailRequired.Error(), "email is required")
-	}
 	if input.Name == "" {
 		return response.BadRequestError(auth.ErrFieldNameRequired.Error(), "name is required")
 	}
 
 	base64Fields := map[string]string{
-		"authVerifier":     input.AuthVerifier,
-		"authVerifierSalt": input.AuthVerifierSalt,
-		"masterKeySalt":    input.MasterKeySalt,
-		"vaultKeySalt":     input.VaultKeySalt,
+		"masterKeySalt": input.MasterKeySalt,
+		"vaultKeySalt":  input.VaultKeySalt,
 	}
 	for field, value := range base64Fields {
 		if !isBase64(value) {

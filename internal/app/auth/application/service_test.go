@@ -265,6 +265,10 @@ func (m *mockTokenManager) RegisterSessionKey(session string) string {
 	return "register_session:" + session
 }
 
+func (m *mockTokenManager) RegisterUserIDKey(session string) string {
+	return "register_user_id:" + session
+}
+
 type mockCache struct {
 	data map[string]string
 }

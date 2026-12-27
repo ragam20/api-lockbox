@@ -43,7 +43,7 @@ func NewRoutes(
 		authAPI.POST("/unlock", verifyJWT.Handle(), authHandler.Unlock)
 		authAPI.POST("/refresh-token", authHandler.RefreshToken)
 		authAPI.POST("/register/start", authHandler.RegistrationStart)
-		authAPI.POST("/register", authHandler.Register)
+		authAPI.POST("/register/finish", authHandler.Register)
 		authAPI.POST("/register/request-verification-link", authHandler.SendVerifyLink)
 		authAPI.GET("/register/verify-email", authHandler.VerifyEmail)
 		authAPI.POST("/register/session", authHandler.GetRegisterSession)

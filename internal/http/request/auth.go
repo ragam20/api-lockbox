@@ -28,10 +28,9 @@ type RegisterSessionRequest struct {
 }
 
 type RegisterRequest struct {
-	Email            string `json:"email" binding:"required,email"`
-	Name             string `json:"name" binding:"required"`
-	AuthVerifier     string `json:"authVerifier" binding:"required"`
-	AuthVerifierSalt string `json:"authVerifierSalt" binding:"required"`
-	MasterKeySalt    string `json:"masterKeySalt" binding:"required"`
-	VaultKeySalt     string `json:"vaultKeySalt" binding:"required"`
+	Session            string `json:"session" binding:"required"`
+	Name               string `json:"name" binding:"required"`
+	RegistrationRecord []byte `json:"registrationRecord" binding:"required"`
+	MasterKeySalt      string `json:"masterKeySalt" binding:"required"`
+	VaultKeySalt       string `json:"vaultKeySalt" binding:"required"`
 }

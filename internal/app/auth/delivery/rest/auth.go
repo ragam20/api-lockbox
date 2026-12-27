@@ -215,13 +215,11 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	}
 
 	user, err := h.registration.Execute(c.Request.Context(), application.RegisterInput{
-		Session:          c.Query("session"),
-		Email:            req.Email,
-		Name:             req.Name,
-		AuthVerifier:     req.AuthVerifier,
-		AuthVerifierSalt: req.AuthVerifierSalt,
-		MasterKeySalt:    req.MasterKeySalt,
-		VaultKeySalt:     req.VaultKeySalt,
+		Session:            req.Session,
+		Name:               req.Name,
+		RegistrationRecord: req.RegistrationRecord,
+		MasterKeySalt:      req.MasterKeySalt,
+		VaultKeySalt:       req.VaultKeySalt,
 	})
 	if err != nil {
 		_ = c.Error(err)

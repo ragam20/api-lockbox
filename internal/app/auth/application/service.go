@@ -103,7 +103,7 @@ func (s *authService) RegistrationStart(ctx context.Context, session string, reg
 	userID, err := s.cache.GetOrSetForSession(
 		ctx,
 		s.tokenManager.RegisterSessionKey(session),
-		"register_user_id:"+session,
+		s.tokenManager.RegisterUserIDKey(session),
 		strconv.FormatInt(s.idGen.NewID(), 10),
 	)
 	if err != nil {

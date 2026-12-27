@@ -67,13 +67,14 @@ func (r *authRepository) GetByEmail(ctx context.Context, email string) (domain.U
 
 func (r *authRepository) CreateUser(ctx context.Context, user domain.User) error {
 	userEntity := entity.UserEntity{
-		ID:               user.ID,
-		Name:             user.Name,
-		Email:            user.Email,
-		EmailVerified:    user.EmailVerified,
-		MasterKeySalt:    user.MasterKeySalt,
-		AuthVerifier:     user.AuthVerifier,
-		AuthVerifierSalt: user.AuthVerifierSalt,
+		ID:                 user.ID,
+		Name:               user.Name,
+		Email:              user.Email,
+		EmailVerified:      user.EmailVerified,
+		MasterKeySalt:      user.MasterKeySalt,
+		AuthVerifier:       user.AuthVerifier,
+		AuthVerifierSalt:   user.AuthVerifierSalt,
+		RegistrationRecord: user.RegistrationRecord,
 	}
 
 	return r.DB(ctx).Create(&userEntity).Error

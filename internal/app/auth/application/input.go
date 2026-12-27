@@ -22,11 +22,9 @@ type VaultInput struct {
 }
 
 type RegisterInput struct {
-	Session          string
-	Email            string
-	Name             string
-	AuthVerifier     string
-	AuthVerifierSalt string
-	MasterKeySalt    string
-	VaultKeySalt     string
+	Session            string
+	Name               string
+	RegistrationRecord []byte
+	MasterKeySalt      string
+	VaultKeySalt       string
 }

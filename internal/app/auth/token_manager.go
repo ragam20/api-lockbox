@@ -27,6 +27,7 @@ type TokenManager interface {
 	GenerateSecureToken(byteSize int) (string, error)
 	RegisterVerificationKey(token string) string
 	RegisterSessionKey(session string) string
+	RegisterUserIDKey(session string) string
 }
 
 type tokenManager struct {
@@ -37,6 +38,7 @@ type tokenManager struct {
 const (
 	registerVerificationKeyPrefix = "register_verification"
 	registerSessionKeyPrefix      = "register_session"
+	registerUserIDKeyPrefix       = "register_user_id"
 )
 
 func NewTokenManager(idgen idgen.IDGenerator, cfg *config.JWTConfig) TokenManager {
@@ -83,6 +85,10 @@ func (m *tokenManager) RegisterVerificationKey(token string) string {
 
 func (m *tokenManager) RegisterSessionKey(session string) string {
 	return fmt.Sprintf("%s:%s", registerSessionKeyPrefix, session)
+}
+
+func (m *tokenManager) RegisterUserIDKey(session string) string {
+	return fmt.Sprintf("%s:%s", registerUserIDKeyPrefix, session)
 }
 
 func (m *tokenManager) GenerateAccessToken(userID int64) (string, error) {
