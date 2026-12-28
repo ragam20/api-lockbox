@@ -1,5 +1,10 @@
 package response
 
+type UnlockStartResponse struct {
+	UnlockID           string `json:"unlockId"`
+	UnlockStartRequest []byte `json:"unlockStartReuqest"`
+}
+
 type RegistrationStartResponse struct {
 	RegistrationResponse []byte `json:"registrationResponse"`
 }

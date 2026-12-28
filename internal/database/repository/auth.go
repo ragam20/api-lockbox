@@ -24,6 +24,18 @@ func (r *authRepository) WithTx(tx *gorm.DB) domain.AuthRepository {
 	return &authRepository{BaseRepository: NewBaseRepository(tx)}
 }
 
+func (r *authRepository) GetRegistrationRecord(ctx context.Context, userID int64) ([]byte, error) {
+	var e entity.UserEntity
+	if err := r.DB(ctx).
+		Select("registration_record").
+		Where("id = ?", userID).
+		Take(&e).Error; err != nil {
+		return nil, err
+	}
+
+	return e.RegistrationRecord, nil
+}
+
 func (r *authRepository) UpdateAuthVerifier(ctx context.Context, authVerifier string, userID int64) error {
 	result := r.DB(ctx).
 		Model(&entity.UserEntity{}).

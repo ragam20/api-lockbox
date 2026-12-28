@@ -125,6 +125,28 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 	response.Success(c, http.StatusOK, "success logout", true)
 }
 
+func (h *AuthHandler) UnlockStart(c *gin.Context) {
+	var request request.UnlockStartRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		_ = c.Error(response.BadRequestError(apphttp.ErrTransport.Error(), "invalid request body"))
+		return
+	}
+
+	userID, err := helper.UserIDFromContext(c)
+	if err != nil {
+		_ = c.Error(response.InternalServerError("invalid userID"))
+		return
+	}
+
+	result, err := h.authService.UnlockStart(c.Request.Context(), userID, request.UnlockStartRequest)
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+
+	response.Success(c, http.StatusOK, "Unlock Start", result)
+}
+
 func (h *AuthHandler) Unlock(c *gin.Context) {
 	var req request.LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {

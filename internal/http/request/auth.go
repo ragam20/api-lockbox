@@ -5,6 +5,10 @@ type RegistrationStartRequest struct {
 	RegisterRequest []byte `json:"registerRequest" binding:"required"`
 }
 
+type UnlockStartRequest struct {
+	UnlockStartRequest []byte `json:"unlockStartRequest" binding:"required"`
+}
+
 type LoginRequest struct {
 	Email    string `json:"email" binding:"required,email"`
 	Verifier string `json:"verifier" binding:"required"`
