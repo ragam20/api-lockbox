@@ -36,6 +36,37 @@ func (r *authRepository) GetRegistrationRecord(ctx context.Context, userID int64
 	return e.RegistrationRecord, nil
 }
 
+func (r *authRepository) GetLegacyCredentials(ctx context.Context, userID int64) (domain.LegacyCredentials, error) {
+	var credentials domain.LegacyCredentials
+	err := r.DB(ctx).Model(&entity.UserEntity{}).
+		Select("auth_verifier", "auth_verifier_salt", "updated_at").
+		Where("id = ? AND registration_record IS NULL", userID).
+		Take(&credentials).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return domain.LegacyCredentials{}, auth.ErrMigrationConflict
+	}
+	return credentials, err
+}
+
+func (r *authRepository) MigrateCredentials(ctx context.Context, userID int64, version *time.Time, record []byte) error {
+	result := r.DB(ctx).Model(&entity.UserEntity{}).
+		Where("id = ? AND registration_record IS NULL", userID).
+		Where("auth_verifier IS NOT NULL AND auth_verifier_salt IS NOT NULL").
+		Where("updated_at IS NOT DISTINCT FROM ?", version).
+		Updates(map[string]any{
+			"registration_record": record,
+			"auth_verifier":       nil,
+			"auth_verifier_salt":  nil,
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return auth.ErrMigrationConflict
+	}
+	return nil
+}
+
 func (r *authRepository) UpdateAuthVerifier(ctx context.Context, authVerifier string, userID int64) error {
 	result := r.DB(ctx).
 		Model(&entity.UserEntity{}).

@@ -43,6 +43,9 @@ func NewRoutes(
 		authAPI.POST("/verify-otp", authHandler.VerifyOTP)
 		authAPI.POST("/unlock/start", verifyJWT.Handle(), authHandler.UnlockStart)
 		authAPI.POST("/unlock/finish", verifyJWT.Handle(), authHandler.UnlockFinish)
+		authAPI.POST("/migration/start", verifyJWT.Handle(), authHandler.MigrationStart)
+		authAPI.POST("/migration/challenge", verifyJWT.Handle(), authHandler.MigrationChallenge)
+		authAPI.POST("/migration/finish", verifyJWT.Handle(), authHandler.MigrationFinish)
 		authAPI.POST("/refresh-token", authHandler.RefreshToken)
 		authAPI.POST("/register/start", authHandler.RegistrationStart)
 		authAPI.POST("/register/finish", authHandler.Register)
@@ -67,7 +70,10 @@ func NewRoutes(
 		vaultAPI.DELETE("/items/:id/favorite", vaultHandler.DeleteFavorite)
 		vaultAPI.GET("/argon-config", vaultHandler.GetArgonConfig)
 		vaultAPI.GET("/items/protection-key", vaultHandler.GetProtectionKeys)
-		vaultAPI.PUT("/argon-config", vaultHandler.UpdateArgonConfig)
+		// The legacy tuning workflow writes auth_verifier without reauthentication.
+		vaultAPI.PUT("/argon-config", func(c *gin.Context) {
+			_ = c.Error(response.NewAppErr(http.StatusForbidden, "VAULT_ARGON_TUNING_DISABLED", "Argon tuning is temporarily disabled"))
+		})
 	}
 
 	userAPI := api.Group("/user",

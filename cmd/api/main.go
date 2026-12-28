@@ -14,6 +14,7 @@ import (
 	vaultapp "lockbox/internal/app/vault/application"
 	vaultrest "lockbox/internal/app/vault/delivery/rest"
 
+	opaquemigration "lockbox/internal/app/workflow/opaque_migration"
 	"lockbox/internal/app/workflow/registration"
 	updateargon "lockbox/internal/app/workflow/update_argon"
 	"lockbox/internal/cache"
@@ -103,6 +104,7 @@ func main() {
 		"workflows",
 		fx.Provide(
 			updateargon.NewUpdateArgon,
+			opaquemigration.NewMigration,
 			registration.NewRegistration,
 		),
 	)

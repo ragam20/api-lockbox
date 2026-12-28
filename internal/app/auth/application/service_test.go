@@ -142,6 +142,27 @@ func (r *mockAuthRepo) GetRegistrationRecord(ctx context.Context, userID int64) 
 	return r.user.RegistrationRecord, nil
 }
 
+func (r *mockAuthRepo) GetLegacyCredentials(_ context.Context, userID int64) (domain.LegacyCredentials, error) {
+	if r.user.ID != userID || r.user.RegistrationRecord != nil {
+		return domain.LegacyCredentials{}, auth.ErrMigrationConflict
+	}
+	return domain.LegacyCredentials{
+		AuthVerifier:     *r.user.AuthVerifier,
+		AuthVerifierSalt: *r.user.AuthVerifierSalt,
+		UpdatedAt:        &r.user.UpdatedAt,
+	}, nil
+}
+
+func (r *mockAuthRepo) MigrateCredentials(_ context.Context, userID int64, version *time.Time, record []byte) error {
+	if r.user.ID != userID || r.user.RegistrationRecord != nil || version == nil || !r.user.UpdatedAt.Equal(*version) {
+		return auth.ErrMigrationConflict
+	}
+	r.user.RegistrationRecord = record
+	r.user.AuthVerifier = nil
+	r.user.AuthVerifierSalt = nil
+	return nil
+}
+
 func (r *mockAuthRepo) UpdateAuthVerifier(ctx context.Context, authVerifier string, userID int64) error {
 	return nil
 }
@@ -272,7 +293,8 @@ func (m *mockTokenManager) RegisterUserIDKey(session string) string {
 }
 
 type mockCache struct {
-	data map[string]string
+	data     map[string]string
+	attempts int
 }
 
 func newMockCache() *mockCache {
@@ -309,6 +331,11 @@ func (c *mockCache) GetDel(ctx context.Context, key string) (string, error) {
 	}
 	delete(c.data, key)
 	return value, nil
+}
+
+func (c *mockCache) AllowAttempt(_ context.Context, _ string, limit int, _ time.Duration) (bool, error) {
+	c.attempts++
+	return c.attempts <= limit, nil
 }
 
 func (c *mockCache) Del(ctx context.Context, keys ...string) error {

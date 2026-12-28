@@ -26,6 +26,7 @@ services:
       OPAQUE_SETUP_PATH: /run/secrets/opaque-setup
       APP_ALLOWED_ORIGINS: ${APP_ALLOWED_ORIGINS}
       APP_ENV: ${APP_ENV}
+      APP_TRUSTED_PROXY_IP: ${APP_TRUSTED_PROXY_IP:-}
       APP_LOG_LEVEL: ${APP_LOG_LEVEL}
       APP_NODE_ID: ${APP_NODE_ID}
       APP_PORT: ${APP_PORT}

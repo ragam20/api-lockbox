@@ -219,6 +219,7 @@ func getKeys() []string {
 		"app.global_request_timeout",
 		"app.version",
 		"app.frontend_url",
+		"app.trusted_proxy_ip",
 
 		"app.opaque_server_id",
 		"app.opaque_setup_path",

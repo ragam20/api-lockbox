@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"lockbox/internal/app/auth/application"
+	opaquemigration "lockbox/internal/app/workflow/opaque_migration"
 	"lockbox/internal/app/workflow/registration"
 	"lockbox/internal/config"
 	apphttp "lockbox/internal/http"
@@ -20,6 +21,7 @@ import (
 type AuthHandler struct {
 	authService   application.AuthService
 	registration  registration.Registration
+	migration     opaquemigration.Migration
 	cookieManager *apphttp.CookieManager
 	jwtCfg        *config.JWTConfig
 	appConfig     *config.AppConfig
@@ -28,6 +30,7 @@ type AuthHandler struct {
 func NewAuthHandler(
 	authService application.AuthService,
 	registration registration.Registration,
+	migration opaquemigration.Migration,
 	cookieManager *apphttp.CookieManager,
 	jwtCfg *config.JWTConfig,
 	appConfig *config.AppConfig,
@@ -35,6 +38,7 @@ func NewAuthHandler(
 	return &AuthHandler{
 		authService:   authService,
 		registration:  registration,
+		migration:     migration,
 		cookieManager: cookieManager,
 		jwtCfg:        jwtCfg,
 		appConfig:     appConfig,

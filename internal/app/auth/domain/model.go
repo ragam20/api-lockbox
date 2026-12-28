@@ -1,6 +1,25 @@
 package domain
 
-import "time"
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"time"
+)
+
+type LegacyCredentials struct {
+	AuthVerifier     string
+	AuthVerifierSalt string
+	UpdatedAt        *time.Time
+}
+
+func (c LegacyCredentials) Valid() bool {
+	verifier, err := base64.StdEncoding.DecodeString(c.AuthVerifier)
+	if err != nil || len(verifier) != sha256.Size {
+		return false
+	}
+	salt, err := base64.StdEncoding.DecodeString(c.AuthVerifierSalt)
+	return err == nil && len(salt) > 0
+}
 
 type User struct {
 	ID                 int64

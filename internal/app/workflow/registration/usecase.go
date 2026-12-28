@@ -86,8 +86,7 @@ func (s *registration) Execute(ctx context.Context, input authapp.RegisterInput)
 		return nil, response.InternalServerError("invalid registration user ID")
 	}
 
-	record, err := s.opaqueServer.Deserialize.RegistrationRecord(input.RegistrationRecord)
-	if err != nil || record.ClientPublicKey.IsIdentity() {
+	if _, err := auth.ParseRegistrationRecord(s.opaqueServer.Deserialize, input.RegistrationRecord); err != nil {
 		return nil, response.BadRequestError(auth.ErrValidation.Error(), "invalid OPAQUE registration record")
 	}
 

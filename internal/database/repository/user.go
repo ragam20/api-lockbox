@@ -4,19 +4,22 @@ import (
 	"context"
 	"errors"
 
+	"lockbox/internal/app/auth"
 	"lockbox/internal/app/user"
 	userdomain "lockbox/internal/app/user/domain"
 	"lockbox/internal/database/entity"
 
+	"github.com/bytemare/opaque"
 	"gorm.io/gorm"
 )
 
 type userRepository struct {
 	BaseRepository
+	decoder *opaque.Deserializer
 }
 
-func NewUserRepository(db *gorm.DB) userdomain.UserRepository {
-	return &userRepository{BaseRepository: NewBaseRepository(db)}
+func NewUserRepository(db *gorm.DB, server *opaque.Server) userdomain.UserRepository {
+	return &userRepository{BaseRepository: NewBaseRepository(db), decoder: server.Deserialize}
 }
 
 func (r *userRepository) RemoveAvatar(ctx context.Context, usr userdomain.User) error {
@@ -79,8 +82,12 @@ func (r *userRepository) GetUser(ctx context.Context, userID int64) (userdomain.
 		return userdomain.User{}, err
 	}
 
+	method, err := auth.CredentialMethod(r.decoder, e.ToDomainUser())
+	if err != nil {
+		return userdomain.User{}, err
+	}
 	var authVerifierSalt string
-	if e.AuthVerifierSalt != nil {
+	if method == "legacy" {
 		authVerifierSalt = *e.AuthVerifierSalt
 	}
 
@@ -91,6 +98,7 @@ func (r *userRepository) GetUser(ctx context.Context, userID int64) (userdomain.
 		ImgURL:           e.ImgURL,
 		Email:            e.Email,
 		EmailVerified:    e.EmailVerified,
+		AuthMethod:       method,
 		AuthVerifierSalt: authVerifierSalt,
 		MasterKeySalt:    e.MasterKeySalt,
 		CreatedAt:        e.CreatedAt,

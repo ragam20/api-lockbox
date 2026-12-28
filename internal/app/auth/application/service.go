@@ -116,23 +116,14 @@ func (s *authService) UnlockStart(ctx context.Context, userID int64, unlockReque
 		)
 	}
 
-	record, err := s.opaqueServer.Deserialize.RegistrationRecord(registrationRecord)
+	record, err := auth.ParseRegistrationRecord(s.opaqueServer.Deserialize, registrationRecord)
 	if err != nil {
 		return response.UnlockStartResponse{}, response.InternalServerError("invalid OPAQUE registration record")
 	}
 
-	userIDStr := strconv.FormatInt(userID, 10)
-
-	clientRecord := &opaque.ClientRecord{
-		RegistrationRecord:   record,
-		CredentialIdentifier: []byte(userIDStr),
-	}
-
-	ke2, output, err := s.opaqueServer.GenerateKE2(ke1, clientRecord)
+	loginResponse, clientMAC, err := auth.LoginChallenge(s.opaqueServer, userID, ke1, record)
 	if err != nil {
-		return response.UnlockStartResponse{}, response.InternalServerError(
-			"failed to generate OPAQUE KE2",
-		)
+		return response.UnlockStartResponse{}, err
 	}
 
 	unlockID, err := s.tokenManager.GenerateSecureToken(tokenByteSize)
@@ -143,7 +134,7 @@ func (s *authService) UnlockStart(ctx context.Context, userID int64, unlockReque
 	}
 
 	key := unlockCacheKey(userID, unlockID)
-	value := base64.StdEncoding.EncodeToString(output.ClientMAC)
+	value := base64.StdEncoding.EncodeToString(clientMAC)
 
 	if err := s.cache.Set(ctx, key, value, unlockIDTTL); err != nil {
 		return response.UnlockStartResponse{}, response.InternalServerError("failed to save unlock state")
@@ -151,7 +142,7 @@ func (s *authService) UnlockStart(ctx context.Context, userID int64, unlockReque
 
 	return response.UnlockStartResponse{
 		UnlockID:      unlockID,
-		LoginResponse: ke2.Serialize(),
+		LoginResponse: loginResponse,
 	}, nil
 }
 
@@ -168,18 +159,12 @@ func (s *authService) UnlockFinish(ctx context.Context, userID int64, unlockID s
 		return false, response.InternalServerError("failed to load unlock state")
 	}
 
-	ke3, err := s.opaqueServer.Deserialize.KE3(finishLoginRequest)
-	if err != nil {
-		return false, response.BadRequestError(auth.ErrInvalidCredential.Error(), "invalid credentials")
-	}
-
 	expectedMAC, err := base64.StdEncoding.DecodeString(value)
-	if err != nil || len(expectedMAC) != len(ke3.ClientMac) {
+	if err != nil {
 		return false, response.InternalServerError("invalid unlock state")
 	}
-
-	if err := s.opaqueServer.LoginFinish(ke3, expectedMAC); err != nil {
-		return false, response.BadRequestError(auth.ErrInvalidCredential.Error(), "invalid credentials")
+	if err := auth.VerifyLogin(s.opaqueServer, finishLoginRequest, expectedMAC); err != nil {
+		return false, err
 	}
 
 	return true, nil

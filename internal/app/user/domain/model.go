@@ -8,6 +8,7 @@ type User struct {
 	Email            string
 	PublicImgID      *string
 	ImgURL           *string
+	AuthMethod       string
 	AuthVerifierSalt string
 	MasterKeySalt    string
 	EmailVerified    bool

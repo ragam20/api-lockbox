@@ -14,6 +14,17 @@ type UnlockFinishRequest struct {
 	FinishLoginRequest []byte `json:"finishLoginRequest" binding:"required"`
 }
 
+type MigrationStartRequest struct {
+	AuthVerifier    string `json:"authVerifier" binding:"required"`
+	RegisterRequest []byte `json:"registerRequest" binding:"required"`
+}
+
+type MigrationChallengeRequest struct {
+	MigrationID        string `json:"migrationId" binding:"required"`
+	RegistrationRecord []byte `json:"registrationRecord" binding:"required"`
+	UnlockStartRequest []byte `json:"unlockStartRequest" binding:"required"`
+}
+
 type SendVerifyLinkRequest struct {
 	Email string `json:"email" binding:"required,email"`
 }
