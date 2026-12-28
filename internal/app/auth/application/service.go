@@ -92,7 +92,7 @@ func NewAuthService(
 }
 
 func (s *authService) UnlockStart(ctx context.Context, userID int64, unlockRequest []byte) (response.UnlockStartResponse, error) {
-	c, cancel := context.WithTimeout(ctx, externalResourceTimeout)
+	ctx, cancel := context.WithTimeout(ctx, externalResourceTimeout)
 	defer cancel()
 
 	ke1, err := s.opaqueServer.Deserialize.KE1(unlockRequest)
@@ -107,7 +107,7 @@ func (s *authService) UnlockStart(ctx context.Context, userID int64, unlockReque
 				auth.ErrUserNotFound.Error(), "user not found",
 			)
 		}
-		return response.UnlockStartResponse{}, response.NotFoundError(auth.ErrUserNotFound.Error(), "user not found")
+		return response.UnlockStartResponse{}, response.InternalServerError("failed to get registration record")
 	}
 
 	if len(registrationRecord) == 0 {
@@ -118,14 +118,14 @@ func (s *authService) UnlockStart(ctx context.Context, userID int64, unlockReque
 
 	record, err := s.opaqueServer.Deserialize.RegistrationRecord(registrationRecord)
 	if err != nil {
-		return response.UnlockStartResponse{}, response.BadRequestError(auth.ErrInvalidCredential.Error(), "invalid credentials")
+		return response.UnlockStartResponse{}, response.InternalServerError("invalid OPAQUE registration record")
 	}
 
-	usrId := strconv.FormatInt(userID, 64)
+	userIDStr := strconv.FormatInt(userID, 10)
 
 	clientRecord := &opaque.ClientRecord{
 		RegistrationRecord:   record,
-		CredentialIdentifier: []byte(usrId),
+		CredentialIdentifier: []byte(userIDStr),
 	}
 
 	ke2, output, err := s.opaqueServer.GenerateKE2(ke1, clientRecord)
@@ -142,16 +142,16 @@ func (s *authService) UnlockStart(ctx context.Context, userID int64, unlockReque
 		)
 	}
 
-	key := fmt.Sprintf("%s:%s:%s", unlockIDPrefix, usrId, unlockID)
+	key := fmt.Sprintf("%s:%s:%s", unlockIDPrefix, userIDStr, unlockID)
 	value := base64.StdEncoding.EncodeToString(output.ClientMAC)
 
-	if err := s.cache.Set(c, key, value, unlockIDTTL); err != nil {
+	if err := s.cache.Set(ctx, key, value, unlockIDTTL); err != nil {
 		return response.UnlockStartResponse{}, response.InternalServerError("failed to save unlock state")
 	}
 
 	return response.UnlockStartResponse{
-		UnlockID:           unlockID,
-		UnlockStartRequest: ke2.Serialize(),
+		UnlockID:      unlockID,
+		LoginResponse: ke2.Serialize(),
 	}, nil
 }
 

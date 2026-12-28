@@ -140,6 +140,10 @@ type mockAuthRepo struct {
 	withTxCalls int
 }
 
+func (r *mockAuthRepo) GetRegistrationRecord(ctx context.Context, userID int64) ([]byte, error) {
+	return r.user.RegistrationRecord, nil
+}
+
 func (r *mockAuthRepo) UpdateAuthVerifier(ctx context.Context, authVerifier string, userID int64) error {
 	return nil
 }

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -71,7 +72,7 @@ func TestValidateJWTAcceptsValidToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected valid token: %v", err)
 	}
-	if claims["userId"] != float64(1) {
+	if claims["userId"] != json.Number("1") {
 		t.Fatalf("expected userId claim, got %v", claims["userId"])
 	}
 }

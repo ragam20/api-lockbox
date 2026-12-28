@@ -134,7 +134,7 @@ func (h *AuthHandler) UnlockStart(c *gin.Context) {
 
 	userID, err := helper.UserIDFromContext(c)
 	if err != nil {
-		_ = c.Error(response.InternalServerError("invalid userID"))
+		_ = c.Error(err)
 		return
 	}
 
