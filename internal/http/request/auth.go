@@ -9,9 +9,9 @@ type UnlockStartRequest struct {
 	UnlockStartRequest []byte `json:"unlockStartRequest" binding:"required"`
 }
 
-type LoginRequest struct {
-	Email    string `json:"email" binding:"required,email"`
-	Verifier string `json:"verifier" binding:"required"`
+type UnlockFinishRequest struct {
+	UnlockID           string `json:"unlockId" binding:"required"`
+	FinishLoginRequest []byte `json:"finishLoginRequest" binding:"required"`
 }
 
 type SendVerifyLinkRequest struct {

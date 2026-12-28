@@ -147,23 +147,26 @@ func (h *AuthHandler) UnlockStart(c *gin.Context) {
 	response.Success(c, http.StatusOK, "Unlock Start", result)
 }
 
-func (h *AuthHandler) Unlock(c *gin.Context) {
-	var req request.LoginRequest
+func (h *AuthHandler) UnlockFinish(c *gin.Context) {
+	var req request.UnlockFinishRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		_ = c.Error(response.BadRequestError(apphttp.ErrTransport.Error(), "invalid request body"))
 		return
 	}
 
-	result, err := h.authService.Login(c.Request.Context(), application.LoginInput{
-		Email:    req.Email,
-		Verifier: req.Verifier,
-	})
+	userID, err := helper.UserIDFromContext(c)
 	if err != nil {
 		_ = c.Error(err)
 		return
 	}
 
-	response.Success(c, http.StatusOK, "login success", result)
+	result, err := h.authService.UnlockFinish(c.Request.Context(), userID, req.UnlockID, req.FinishLoginRequest)
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+
+	response.Success(c, http.StatusOK, "unlock success", result)
 }
 
 func (h *AuthHandler) RefreshToken(c *gin.Context) {

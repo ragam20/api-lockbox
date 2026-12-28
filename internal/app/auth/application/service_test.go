@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"testing"
 	"time"
@@ -12,60 +13,57 @@ import (
 	"lockbox/internal/config"
 	appResponse "lockbox/internal/http/response"
 
+	"github.com/bytemare/opaque"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
 
-func TestLoginRejectsInvalidVerifier(t *testing.T) {
-	authVerifier := "correct-verifier"
-	service := &authService{
-		authRepo: &mockAuthRepo{
-			user: domain.User{
-				ID:           1,
-				Email:        "user@example.com",
-				AuthVerifier: &authVerifier,
-			},
-		},
-		tokenManager: &mockTokenManager{},
+func newUnlockAttempt(t *testing.T) (*authService, []byte) {
+	t.Helper()
+	conf := opaque.DefaultConfiguration()
+	server, err := conf.Server()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := newMockCache()
+	service := &authService{cache: store, opaqueServer: server}
+	proof := opaque.RandomBytes(conf.MAC.Size())
+	store.data[unlockCacheKey(1, "attempt")] = base64.StdEncoding.EncodeToString(proof)
+	return service, proof
+}
+
+func TestUnlockFinishRejectsInvalidProofAndConsumesState(t *testing.T) {
+	service, proof := newUnlockAttempt(t)
+	invalidProof := append([]byte(nil), proof...)
+	invalidProof[0] ^= 1
+
+	ok, err := service.UnlockFinish(t.Context(), 1, "attempt", invalidProof)
+	if ok || mustAppErr(t, err).Code != auth.ErrInvalidCredential.Error() {
+		t.Fatalf("expected invalid credentials, got %v, %v", ok, err)
 	}
 
-	_, err := service.Login(context.Background(), LoginInput{
-		Email:    "user@example.com",
-		Verifier: "wrong-verifier",
-	})
-	if err == nil {
-		t.Fatal("expected invalid verifier to be rejected")
-	}
-
-	appErr := mustAppErr(t, err)
-	if appErr.Code != auth.ErrInvalidCredential.Error() {
-		t.Fatalf("expected invalid credential code, got %q", appErr.Code)
-	}
-	if appErr.Message != "invalid credentials" {
-		t.Fatalf("expected generic invalid credentials message, got %q", appErr.Message)
+	ok, err = service.UnlockFinish(t.Context(), 1, "attempt", proof)
+	if ok || mustAppErr(t, err).Code != auth.ErrSessionExpired.Error() {
+		t.Fatalf("expected consumed unlock state, got %v, %v", ok, err)
 	}
 }
 
-func TestLoginRejectsUnknownUserWithInvalidCredentialCode(t *testing.T) {
-	service := &authService{
-		authRepo:     &mockAuthRepo{getByEmailErr: gorm.ErrRecordNotFound},
-		tokenManager: &mockTokenManager{},
+func TestUnlockFinishBindsStateToUserAndRejectsReplay(t *testing.T) {
+	service, proof := newUnlockAttempt(t)
+
+	ok, err := service.UnlockFinish(t.Context(), 2, "attempt", proof)
+	if ok || mustAppErr(t, err).Code != auth.ErrSessionExpired.Error() {
+		t.Fatalf("expected missing unlock state for another user, got %v, %v", ok, err)
 	}
 
-	_, err := service.Login(context.Background(), LoginInput{
-		Email:    "missing@example.com",
-		Verifier: "any-verifier",
-	})
-	if err == nil {
-		t.Fatal("expected missing user to be rejected")
+	ok, err = service.UnlockFinish(t.Context(), 1, "attempt", proof)
+	if !ok || err != nil {
+		t.Fatalf("expected unlock to succeed, got %v, %v", ok, err)
 	}
 
-	appErr := mustAppErr(t, err)
-	if appErr.Code != auth.ErrInvalidCredential.Error() {
-		t.Fatalf("expected invalid credential code, got %q", appErr.Code)
-	}
-	if appErr.Message != "invalid credentials" {
-		t.Fatalf("expected generic invalid credentials message, got %q", appErr.Message)
+	ok, err = service.UnlockFinish(t.Context(), 1, "attempt", proof)
+	if ok || mustAppErr(t, err).Code != auth.ErrSessionExpired.Error() {
+		t.Fatalf("expected replay to fail, got %v, %v", ok, err)
 	}
 }
 

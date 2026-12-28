@@ -42,7 +42,7 @@ func NewRoutes(
 		authAPI.POST("/request-otp", authHandler.RequestOTP)
 		authAPI.POST("/verify-otp", authHandler.VerifyOTP)
 		authAPI.POST("/unlock/start", verifyJWT.Handle(), authHandler.UnlockStart)
-		authAPI.POST("/unlock", verifyJWT.Handle(), authHandler.Unlock)
+		authAPI.POST("/unlock/finish", verifyJWT.Handle(), authHandler.UnlockFinish)
 		authAPI.POST("/refresh-token", authHandler.RefreshToken)
 		authAPI.POST("/register/start", authHandler.RegistrationStart)
 		authAPI.POST("/register/finish", authHandler.Register)

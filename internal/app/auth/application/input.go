@@ -12,11 +12,6 @@ type VerifyOTPInput struct {
 	Device    string
 }
 
-type LoginInput struct {
-	Email    string
-	Verifier string
-}
-
 type VaultInput struct {
 	VaultKeySalt string
 }

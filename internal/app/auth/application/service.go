@@ -47,8 +47,8 @@ type (
 		RequestOTP(ctx context.Context, email string) (response.RequestOTPResponse, error)
 		VerifyOTP(ctx context.Context, input VerifyOTPInput) (response.VerifyOTPResponse, error)
 		UnlockStart(ctx context.Context, userID int64, unlockRequest []byte) (response.UnlockStartResponse, error)
+		UnlockFinish(ctx context.Context, userID int64, unlockID string, finishLoginRequest []byte) (bool, error)
 		Logout(ctx context.Context, userID int64, token string)
-		Login(ctx context.Context, loginInput LoginInput) (bool, error)
 		RefreshToken(ctx context.Context, refreshToken string) (response.TokenResponse, error)
 		GetRegisterSession(ctx context.Context, session string) (response.RegisterSessionResponse, error)
 		SendVerifyLink(ctx context.Context, input SendVerificationLinkInput) error
@@ -142,7 +142,7 @@ func (s *authService) UnlockStart(ctx context.Context, userID int64, unlockReque
 		)
 	}
 
-	key := fmt.Sprintf("%s:%s:%s", unlockIDPrefix, userIDStr, unlockID)
+	key := unlockCacheKey(userID, unlockID)
 	value := base64.StdEncoding.EncodeToString(output.ClientMAC)
 
 	if err := s.cache.Set(ctx, key, value, unlockIDTTL); err != nil {
@@ -153,6 +153,36 @@ func (s *authService) UnlockStart(ctx context.Context, userID int64, unlockReque
 		UnlockID:      unlockID,
 		LoginResponse: ke2.Serialize(),
 	}, nil
+}
+
+func (s *authService) UnlockFinish(ctx context.Context, userID int64, unlockID string, finishLoginRequest []byte) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, externalResourceTimeout)
+	defer cancel()
+
+	// Consume the challenge even if the client's proof is invalid.
+	value, err := s.cache.GetDel(ctx, unlockCacheKey(userID, unlockID))
+	if err != nil {
+		if cache.IsMiss(err) {
+			return false, response.BadRequestError(auth.ErrSessionExpired.Error(), "unlock session expired")
+		}
+		return false, response.InternalServerError("failed to load unlock state")
+	}
+
+	ke3, err := s.opaqueServer.Deserialize.KE3(finishLoginRequest)
+	if err != nil {
+		return false, response.BadRequestError(auth.ErrInvalidCredential.Error(), "invalid credentials")
+	}
+
+	expectedMAC, err := base64.StdEncoding.DecodeString(value)
+	if err != nil || len(expectedMAC) != len(ke3.ClientMac) {
+		return false, response.InternalServerError("invalid unlock state")
+	}
+
+	if err := s.opaqueServer.LoginFinish(ke3, expectedMAC); err != nil {
+		return false, response.BadRequestError(auth.ErrInvalidCredential.Error(), "invalid credentials")
+	}
+
+	return true, nil
 }
 
 func (s *authService) RegistrationStart(ctx context.Context, session string, registerRequest []byte) (response.RegistrationStartResponse, error) {
@@ -291,32 +321,6 @@ func (s *authService) Logout(ctx context.Context, userID int64, token string) {
 			return
 		}
 	}
-}
-
-func (s *authService) Login(ctx context.Context, loginInput LoginInput) (bool, error) {
-	email := normalizeEmail(loginInput.Email)
-	if email == "" {
-		return false, response.BadRequestError(auth.ErrFieldEmailRequired.Error(), "email is required")
-	}
-
-	user, err := s.authRepo.GetByEmail(ctx, email)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return false, response.BadRequestError(auth.ErrInvalidCredential.Error(), "invalid credentials")
-		}
-		return false, response.InternalServerError(err.Error())
-	}
-
-	var authVerifier string
-	if user.AuthVerifier != nil {
-		authVerifier = *user.AuthVerifier
-	}
-
-	if !internal.VerifyPassword([]byte(loginInput.Verifier), []byte(authVerifier)) {
-		return false, response.BadRequestError(auth.ErrInvalidCredential.Error(), "invalid credentials")
-	}
-
-	return true, nil
 }
 
 func (s *authService) RefreshToken(ctx context.Context, refreshToken string) (response.TokenResponse, error) {
@@ -464,6 +468,10 @@ func generateOTP() (string, error) {
 	}
 
 	return fmt.Sprintf("%0*d", otpDigits, n.Int64()), nil
+}
+
+func unlockCacheKey(userID int64, unlockID string) string {
+	return fmt.Sprintf("%s:%d:%s", unlockIDPrefix, userID, unlockID)
 }
 
 func otpCacheKey(email string) string {
