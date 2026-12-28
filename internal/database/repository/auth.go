@@ -24,6 +24,49 @@ func (r *authRepository) WithTx(tx *gorm.DB) domain.AuthRepository {
 	return &authRepository{BaseRepository: NewBaseRepository(tx)}
 }
 
+func (r *authRepository) GetRegistrationRecord(ctx context.Context, userID int64) ([]byte, error) {
+	var e entity.UserEntity
+	if err := r.DB(ctx).
+		Select("registration_record").
+		Where("id = ?", userID).
+		Take(&e).Error; err != nil {
+		return nil, err
+	}
+
+	return e.RegistrationRecord, nil
+}
+
+func (r *authRepository) GetLegacyCredentials(ctx context.Context, userID int64) (domain.LegacyCredentials, error) {
+	var credentials domain.LegacyCredentials
+	err := r.DB(ctx).Model(&entity.UserEntity{}).
+		Select("auth_verifier", "auth_verifier_salt", "updated_at").
+		Where("id = ? AND registration_record IS NULL", userID).
+		Take(&credentials).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return domain.LegacyCredentials{}, auth.ErrMigrationConflict
+	}
+	return credentials, err
+}
+
+func (r *authRepository) MigrateCredentials(ctx context.Context, userID int64, version *time.Time, record []byte) error {
+	result := r.DB(ctx).Model(&entity.UserEntity{}).
+		Where("id = ? AND registration_record IS NULL", userID).
+		Where("auth_verifier IS NOT NULL AND auth_verifier_salt IS NOT NULL").
+		Where("updated_at IS NOT DISTINCT FROM ?", version).
+		Updates(map[string]any{
+			"registration_record": record,
+			"auth_verifier":       nil,
+			"auth_verifier_salt":  nil,
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return auth.ErrMigrationConflict
+	}
+	return nil
+}
+
 func (r *authRepository) UpdateAuthVerifier(ctx context.Context, authVerifier string, userID int64) error {
 	result := r.DB(ctx).
 		Model(&entity.UserEntity{}).
@@ -67,13 +110,14 @@ func (r *authRepository) GetByEmail(ctx context.Context, email string) (domain.U
 
 func (r *authRepository) CreateUser(ctx context.Context, user domain.User) error {
 	userEntity := entity.UserEntity{
-		ID:               user.ID,
-		Name:             user.Name,
-		Email:            user.Email,
-		EmailVerified:    user.EmailVerified,
-		MasterKeySalt:    user.MasterKeySalt,
-		AuthVerifier:     user.AuthVerifier,
-		AuthVerifierSalt: user.AuthVerifierSalt,
+		ID:                 user.ID,
+		Name:               user.Name,
+		Email:              user.Email,
+		EmailVerified:      user.EmailVerified,
+		MasterKeySalt:      user.MasterKeySalt,
+		AuthVerifier:       user.AuthVerifier,
+		AuthVerifierSalt:   user.AuthVerifierSalt,
+		RegistrationRecord: user.RegistrationRecord,
 	}
 
 	return r.DB(ctx).Create(&userEntity).Error

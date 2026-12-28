@@ -17,6 +17,9 @@ var (
 	ErrInvalidToken       = errors.New("AUTH_INVALID_TOKEN")
 	ErrSessionRequired    = errors.New("AUTH_SESSION_REQUIRED")
 	ErrSessionExpired     = errors.New("AUTH_SESSION_EXPIRED")
+	ErrReauthRequired     = errors.New("AUTH_REAUTH_REQUIRED")
+	ErrMigrationConflict  = errors.New("AUTH_MIGRATION_CONFLICT")
+	ErrTooManyAttempts    = errors.New("AUTH_TOO_MANY_ATTEMPTS")
 
 	ErrFieldEmailRequired    = errors.New("AUTH_FIELD_EMAIL_REQUIRED")
 	ErrFieldPasswordRequired = errors.New("AUTH_FIELD_PASSWORD_REQUIRED")

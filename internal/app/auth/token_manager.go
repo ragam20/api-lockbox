@@ -3,6 +3,7 @@ package auth
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -27,6 +28,7 @@ type TokenManager interface {
 	GenerateSecureToken(byteSize int) (string, error)
 	RegisterVerificationKey(token string) string
 	RegisterSessionKey(session string) string
+	RegisterUserIDKey(session string) string
 }
 
 type tokenManager struct {
@@ -37,6 +39,7 @@ type tokenManager struct {
 const (
 	registerVerificationKeyPrefix = "register_verification"
 	registerSessionKeyPrefix      = "register_session"
+	registerUserIDKeyPrefix       = "register_user_id"
 )
 
 func NewTokenManager(idgen idgen.IDGenerator, cfg *config.JWTConfig) TokenManager {
@@ -85,6 +88,10 @@ func (m *tokenManager) RegisterSessionKey(session string) string {
 	return fmt.Sprintf("%s:%s", registerSessionKeyPrefix, session)
 }
 
+func (m *tokenManager) RegisterUserIDKey(session string) string {
+	return fmt.Sprintf("%s:%s", registerUserIDKeyPrefix, session)
+}
+
 func (m *tokenManager) GenerateAccessToken(userID int64) (string, error) {
 	claims := jwt.MapClaims{
 		"userId": userID,
@@ -104,13 +111,17 @@ func (m *tokenManager) ValidateAccessToken(accessToken string) (*JWTUser, error)
 		return nil, response.BadRequestError(ErrTokenExpired.Error(), "invalid jwt")
 	}
 
-	uidFloat, ok := claims["userId"].(float64)
+	uid, ok := claims["userId"].(json.Number)
 	if !ok {
+		return nil, response.BadRequestError(ErrInvalidToken.Error(), "invalid userId claim")
+	}
+	userID, err := uid.Int64()
+	if err != nil {
 		return nil, response.BadRequestError(ErrInvalidToken.Error(), "invalid userId claim")
 	}
 
 	return &JWTUser{
-		UserID: int64(uidFloat),
+		UserID: userID,
 		Claims: &claims,
 	}, nil
 }
@@ -129,7 +140,7 @@ func (m *tokenManager) validateJWT(currToken string, secret string) (jwt.MapClai
 			return nil, response.BadRequestError(ErrInvalidToken.Error(), "invalid jwt signing method")
 		}
 		return []byte(secret), nil
-	})
+	}, jwt.WithJSONNumber(), jwt.WithExpirationRequired())
 	if err != nil || !j.Valid {
 		return nil, response.BadRequestError(ErrInvalidToken.Error(), "invalid jwt")
 	}
@@ -137,15 +148,6 @@ func (m *tokenManager) validateJWT(currToken string, secret string) (jwt.MapClai
 	claims, ok := j.Claims.(jwt.MapClaims)
 	if !ok {
 		return nil, response.BadRequestError(ErrInvalidToken.Error(), "invalid jwt claims")
-	}
-
-	exp, ok := claims["exp"].(float64)
-	if !ok {
-		return nil, response.BadRequestError(ErrInvalidToken.Error(), "invalid jwt exp claim")
-	}
-
-	if int64(exp) < time.Now().Unix() {
-		return nil, response.BadRequestError(ErrTokenExpired.Error(), "token expired")
 	}
 
 	return claims, nil

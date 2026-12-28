@@ -122,6 +122,7 @@ func (h *UserHandler) GetUser(c *gin.Context) {
 		Email:            usr.Email,
 		ImgURL:           usr.ImgURL,
 		MasterKeySalt:    usr.MasterKeySalt,
+		AuthMethod:       usr.AuthMethod,
 		AuthVerifierSalt: usr.AuthVerifierSalt,
 		CreatedAt:        usr.CreatedAt,
 		UpdatedAt:        usr.UpdatedAt,

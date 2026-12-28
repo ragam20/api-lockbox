@@ -14,6 +14,7 @@ import (
 	vaultapp "lockbox/internal/app/vault/application"
 	vaultrest "lockbox/internal/app/vault/delivery/rest"
 
+	opaquemigration "lockbox/internal/app/workflow/opaque_migration"
 	"lockbox/internal/app/workflow/registration"
 	updateargon "lockbox/internal/app/workflow/update_argon"
 	"lockbox/internal/cache"
@@ -27,6 +28,7 @@ import (
 	"lockbox/internal/http/server"
 	"lockbox/internal/idgen"
 	"lockbox/internal/logger"
+	"lockbox/internal/security"
 	"lockbox/internal/smtp"
 	"lockbox/internal/storage/cloudinary"
 
@@ -55,6 +57,7 @@ func main() {
 		fx.Provide(
 			idgen.NewIDGen,
 			logger.NewLogger,
+			security.LoadOpaqueSetup,
 
 			smtp.NewSMTPConfig,
 			smtp.NewMailService,
@@ -101,6 +104,7 @@ func main() {
 		"workflows",
 		fx.Provide(
 			updateargon.NewUpdateArgon,
+			opaquemigration.NewMigration,
 			registration.NewRegistration,
 		),
 	)

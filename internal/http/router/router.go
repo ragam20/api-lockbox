@@ -4,13 +4,14 @@ import (
 	"net/http"
 	"time"
 
+	"lockbox/internal/http/middleware"
+	"lockbox/internal/http/response"
+
 	apphttp "lockbox/internal/http"
 
 	authrest "lockbox/internal/app/auth/delivery/rest"
 	userrest "lockbox/internal/app/user/delivery/rest"
 	vaultrest "lockbox/internal/app/vault/delivery/rest"
-	"lockbox/internal/http/middleware"
-	"lockbox/internal/http/response"
 
 	"github.com/gin-gonic/gin"
 )
@@ -40,9 +41,14 @@ func NewRoutes(
 		authAPI.POST("/logout", verifyJWT.Handle(), authHandler.Logout)
 		authAPI.POST("/request-otp", authHandler.RequestOTP)
 		authAPI.POST("/verify-otp", authHandler.VerifyOTP)
-		authAPI.POST("/unlock", verifyJWT.Handle(), authHandler.Unlock)
+		authAPI.POST("/unlock/start", verifyJWT.Handle(), authHandler.UnlockStart)
+		authAPI.POST("/unlock/finish", verifyJWT.Handle(), authHandler.UnlockFinish)
+		authAPI.POST("/migration/start", verifyJWT.Handle(), authHandler.MigrationStart)
+		authAPI.POST("/migration/challenge", verifyJWT.Handle(), authHandler.MigrationChallenge)
+		authAPI.POST("/migration/finish", verifyJWT.Handle(), authHandler.MigrationFinish)
 		authAPI.POST("/refresh-token", authHandler.RefreshToken)
-		authAPI.POST("/register", authHandler.Register)
+		authAPI.POST("/register/start", authHandler.RegistrationStart)
+		authAPI.POST("/register/finish", authHandler.Register)
 		authAPI.POST("/register/request-verification-link", authHandler.SendVerifyLink)
 		authAPI.GET("/register/verify-email", authHandler.VerifyEmail)
 		authAPI.POST("/register/session", authHandler.GetRegisterSession)
@@ -64,7 +70,10 @@ func NewRoutes(
 		vaultAPI.DELETE("/items/:id/favorite", vaultHandler.DeleteFavorite)
 		vaultAPI.GET("/argon-config", vaultHandler.GetArgonConfig)
 		vaultAPI.GET("/items/protection-key", vaultHandler.GetProtectionKeys)
-		vaultAPI.PUT("/argon-config", vaultHandler.UpdateArgonConfig)
+		// The legacy tuning workflow writes auth_verifier without reauthentication.
+		vaultAPI.PUT("/argon-config", func(c *gin.Context) {
+			_ = c.Error(response.NewAppErr(http.StatusForbidden, "VAULT_ARGON_TUNING_DISABLED", "Argon tuning is temporarily disabled"))
+		})
 	}
 
 	userAPI := api.Group("/user",

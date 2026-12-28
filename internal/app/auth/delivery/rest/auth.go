@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"lockbox/internal/app/auth/application"
+	opaquemigration "lockbox/internal/app/workflow/opaque_migration"
 	"lockbox/internal/app/workflow/registration"
 	"lockbox/internal/config"
 	apphttp "lockbox/internal/http"
@@ -20,6 +21,7 @@ import (
 type AuthHandler struct {
 	authService   application.AuthService
 	registration  registration.Registration
+	migration     opaquemigration.Migration
 	cookieManager *apphttp.CookieManager
 	jwtCfg        *config.JWTConfig
 	appConfig     *config.AppConfig
@@ -28,6 +30,7 @@ type AuthHandler struct {
 func NewAuthHandler(
 	authService application.AuthService,
 	registration registration.Registration,
+	migration opaquemigration.Migration,
 	cookieManager *apphttp.CookieManager,
 	jwtCfg *config.JWTConfig,
 	appConfig *config.AppConfig,
@@ -35,10 +38,27 @@ func NewAuthHandler(
 	return &AuthHandler{
 		authService:   authService,
 		registration:  registration,
+		migration:     migration,
 		cookieManager: cookieManager,
 		jwtCfg:        jwtCfg,
 		appConfig:     appConfig,
 	}
+}
+
+func (h *AuthHandler) RegistrationStart(c *gin.Context) {
+	var req request.RegistrationStartRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		_ = c.Error(response.BadRequestError(apphttp.ErrTransport.Error(), "invalid request body"))
+		return
+	}
+
+	resp, err := h.authService.RegistrationStart(c.Request.Context(), req.Session, req.RegisterRequest)
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+
+	response.Success(c, http.StatusOK, "success", resp)
 }
 
 func (h *AuthHandler) RequestOTP(c *gin.Context) {
@@ -109,23 +129,48 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 	response.Success(c, http.StatusOK, "success logout", true)
 }
 
-func (h *AuthHandler) Unlock(c *gin.Context) {
-	var req request.LoginRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+func (h *AuthHandler) UnlockStart(c *gin.Context) {
+	var request request.UnlockStartRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
 		_ = c.Error(response.BadRequestError(apphttp.ErrTransport.Error(), "invalid request body"))
 		return
 	}
 
-	result, err := h.authService.Login(c.Request.Context(), application.LoginInput{
-		Email:    req.Email,
-		Verifier: req.Verifier,
-	})
+	userID, err := helper.UserIDFromContext(c)
 	if err != nil {
 		_ = c.Error(err)
 		return
 	}
 
-	response.Success(c, http.StatusOK, "login success", result)
+	result, err := h.authService.UnlockStart(c.Request.Context(), userID, request.UnlockStartRequest)
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+
+	response.Success(c, http.StatusOK, "Unlock Start", result)
+}
+
+func (h *AuthHandler) UnlockFinish(c *gin.Context) {
+	var req request.UnlockFinishRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		_ = c.Error(response.BadRequestError(apphttp.ErrTransport.Error(), "invalid request body"))
+		return
+	}
+
+	userID, err := helper.UserIDFromContext(c)
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+
+	result, err := h.authService.UnlockFinish(c.Request.Context(), userID, req.UnlockID, req.FinishLoginRequest)
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+
+	response.Success(c, http.StatusOK, "unlock success", result)
 }
 
 func (h *AuthHandler) RefreshToken(c *gin.Context) {
@@ -199,13 +244,11 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	}
 
 	user, err := h.registration.Execute(c.Request.Context(), application.RegisterInput{
-		Session:          c.Query("session"),
-		Email:            req.Email,
-		Name:             req.Name,
-		AuthVerifier:     req.AuthVerifier,
-		AuthVerifierSalt: req.AuthVerifierSalt,
-		MasterKeySalt:    req.MasterKeySalt,
-		VaultKeySalt:     req.VaultKeySalt,
+		Session:            req.Session,
+		Name:               req.Name,
+		RegistrationRecord: req.RegistrationRecord,
+		MasterKeySalt:      req.MasterKeySalt,
+		VaultKeySalt:       req.VaultKeySalt,
 	})
 	if err != nil {
 		_ = c.Error(err)

@@ -1,5 +1,19 @@
 package response
 
+type UnlockStartResponse struct {
+	UnlockID      string `json:"unlockId"`
+	LoginResponse []byte `json:"loginResponse"`
+}
+
+type RegistrationStartResponse struct {
+	RegistrationResponse []byte `json:"registrationResponse"`
+}
+
+type MigrationStartResponse struct {
+	MigrationID          string `json:"migrationId"`
+	RegistrationResponse []byte `json:"registrationResponse"`
+}
+
 type RequestOTPResponse struct {
 	ExpiresIn int `json:"expiresIn"`
 }

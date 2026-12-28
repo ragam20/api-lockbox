@@ -3,11 +3,13 @@ package application
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"math/big"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +23,7 @@ import (
 	"lockbox/internal/idgen"
 	"lockbox/internal/smtp"
 
+	"github.com/bytemare/opaque"
 	"gorm.io/gorm"
 )
 
@@ -33,14 +36,19 @@ const (
 	otpDigits           = 6
 	otpExpiresInSeconds = 60
 	tokenByteSize       = 32
+
+	unlockIDPrefix = "unlock_id"
+	unlockIDTTL    = 1*time.Minute + (30 * time.Second)
 )
 
 type (
 	AuthService interface {
+		RegistrationStart(ctx context.Context, session string, registerRequest []byte) (response.RegistrationStartResponse, error)
 		RequestOTP(ctx context.Context, email string) (response.RequestOTPResponse, error)
 		VerifyOTP(ctx context.Context, input VerifyOTPInput) (response.VerifyOTPResponse, error)
+		UnlockStart(ctx context.Context, userID int64, unlockRequest []byte) (response.UnlockStartResponse, error)
+		UnlockFinish(ctx context.Context, userID int64, unlockID string, finishLoginRequest []byte) (bool, error)
 		Logout(ctx context.Context, userID int64, token string)
-		Login(ctx context.Context, loginInput LoginInput) (bool, error)
 		RefreshToken(ctx context.Context, refreshToken string) (response.TokenResponse, error)
 		GetRegisterSession(ctx context.Context, session string) (response.RegisterSessionResponse, error)
 		SendVerifyLink(ctx context.Context, input SendVerificationLinkInput) error
@@ -55,6 +63,7 @@ type (
 		jwtCfg       *config.JWTConfig
 		idGen        idgen.IDGenerator
 		tokenManager auth.TokenManager
+		opaqueServer *opaque.Server
 	}
 )
 
@@ -67,6 +76,7 @@ func NewAuthService(
 	jwtCfg *config.JWTConfig,
 	idGen idgen.IDGenerator,
 	tokenManager auth.TokenManager,
+	opaqueServer *opaque.Server,
 ) AuthService {
 	return &authService{
 		txManager:    txManager,
@@ -77,7 +87,122 @@ func NewAuthService(
 		jwtCfg:       jwtCfg,
 		idGen:        idGen,
 		tokenManager: tokenManager,
+		opaqueServer: opaqueServer,
 	}
+}
+
+func (s *authService) UnlockStart(ctx context.Context, userID int64, unlockRequest []byte) (response.UnlockStartResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, externalResourceTimeout)
+	defer cancel()
+
+	ke1, err := s.opaqueServer.Deserialize.KE1(unlockRequest)
+	if err != nil {
+		return response.UnlockStartResponse{}, response.BadRequestError(auth.ErrValidation.Error(), "invalid OPAQUE login request")
+	}
+
+	registrationRecord, err := s.authRepo.GetRegistrationRecord(ctx, userID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return response.UnlockStartResponse{}, response.NotFoundError(
+				auth.ErrUserNotFound.Error(), "user not found",
+			)
+		}
+		return response.UnlockStartResponse{}, response.InternalServerError("failed to get registration record")
+	}
+
+	if len(registrationRecord) == 0 {
+		return response.UnlockStartResponse{}, response.BadRequestError(
+			auth.ErrInvalidCredential.Error(), "invalid credentials",
+		)
+	}
+
+	record, err := auth.ParseRegistrationRecord(s.opaqueServer.Deserialize, registrationRecord)
+	if err != nil {
+		return response.UnlockStartResponse{}, response.InternalServerError("invalid OPAQUE registration record")
+	}
+
+	loginResponse, clientMAC, err := auth.LoginChallenge(s.opaqueServer, userID, ke1, record)
+	if err != nil {
+		return response.UnlockStartResponse{}, err
+	}
+
+	unlockID, err := s.tokenManager.GenerateSecureToken(tokenByteSize)
+	if err != nil {
+		return response.UnlockStartResponse{}, response.InternalServerError(
+			"failed to generate unlock ID",
+		)
+	}
+
+	key := unlockCacheKey(userID, unlockID)
+	value := base64.StdEncoding.EncodeToString(clientMAC)
+
+	if err := s.cache.Set(ctx, key, value, unlockIDTTL); err != nil {
+		return response.UnlockStartResponse{}, response.InternalServerError("failed to save unlock state")
+	}
+
+	return response.UnlockStartResponse{
+		UnlockID:      unlockID,
+		LoginResponse: loginResponse,
+	}, nil
+}
+
+func (s *authService) UnlockFinish(ctx context.Context, userID int64, unlockID string, finishLoginRequest []byte) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, externalResourceTimeout)
+	defer cancel()
+
+	// Consume the challenge even if the client's proof is invalid.
+	value, err := s.cache.GetDel(ctx, unlockCacheKey(userID, unlockID))
+	if err != nil {
+		if cache.IsMiss(err) {
+			return false, response.BadRequestError(auth.ErrSessionExpired.Error(), "unlock session expired")
+		}
+		return false, response.InternalServerError("failed to load unlock state")
+	}
+
+	expectedMAC, err := base64.StdEncoding.DecodeString(value)
+	if err != nil {
+		return false, response.InternalServerError("invalid unlock state")
+	}
+	if err := auth.VerifyLogin(s.opaqueServer, finishLoginRequest, expectedMAC); err != nil {
+		return false, err
+	}
+
+	return true, nil
+}
+
+func (s *authService) RegistrationStart(ctx context.Context, session string, registerRequest []byte) (response.RegistrationStartResponse, error) {
+	session = strings.TrimSpace(session)
+	if session == "" {
+		return response.RegistrationStartResponse{}, response.BadRequestError(auth.ErrSessionRequired.Error(), "register session is required")
+	}
+
+	req, err := s.opaqueServer.Deserialize.RegistrationRequest(registerRequest)
+	if err != nil || req.BlindedMessage.IsIdentity() {
+		return response.RegistrationStartResponse{}, response.BadRequestError(auth.ErrValidation.Error(), "invalid OPAQUE registration request")
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, externalResourceTimeout)
+	defer cancel()
+
+	userID, err := s.cache.GetOrSetForSession(
+		ctx,
+		s.tokenManager.RegisterSessionKey(session),
+		s.tokenManager.RegisterUserIDKey(session),
+		strconv.FormatInt(s.idGen.NewID(), 10),
+	)
+	if err != nil {
+		if cache.IsMiss(err) {
+			return response.RegistrationStartResponse{}, response.BadRequestError(auth.ErrSessionExpired.Error(), "register session is invalid or expired")
+		}
+		return response.RegistrationStartResponse{}, response.InternalServerError("failed to reserve registration user ID")
+	}
+
+	result, err := s.opaqueServer.RegistrationResponse(req, []byte(userID), nil)
+	if err != nil {
+		return response.RegistrationStartResponse{}, response.InternalServerError("failed to create OPAQUE registration response")
+	}
+
+	return response.RegistrationStartResponse{RegistrationResponse: result.Serialize()}, nil
 }
 
 func (s *authService) RequestOTP(ctx context.Context, email string) (response.RequestOTPResponse, error) {
@@ -181,27 +306,6 @@ func (s *authService) Logout(ctx context.Context, userID int64, token string) {
 			return
 		}
 	}
-}
-
-func (s *authService) Login(ctx context.Context, loginInput LoginInput) (bool, error) {
-	email := normalizeEmail(loginInput.Email)
-	if email == "" {
-		return false, response.BadRequestError(auth.ErrFieldEmailRequired.Error(), "email is required")
-	}
-
-	user, err := s.authRepo.GetByEmail(ctx, email)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return false, response.BadRequestError(auth.ErrInvalidCredential.Error(), "invalid credentials")
-		}
-		return false, response.InternalServerError(err.Error())
-	}
-
-	if !internal.VerifyPassword([]byte(loginInput.Verifier), []byte(user.AuthVerifier)) {
-		return false, response.BadRequestError(auth.ErrInvalidCredential.Error(), "invalid credentials")
-	}
-
-	return true, nil
 }
 
 func (s *authService) RefreshToken(ctx context.Context, refreshToken string) (response.TokenResponse, error) {
@@ -349,6 +453,10 @@ func generateOTP() (string, error) {
 	}
 
 	return fmt.Sprintf("%0*d", otpDigits, n.Int64()), nil
+}
+
+func unlockCacheKey(userID int64, unlockID string) string {
+	return fmt.Sprintf("%s:%d:%s", unlockIDPrefix, userID, unlockID)
 }
 
 func otpCacheKey(email string) string {
