@@ -1,24 +1,297 @@
-name: CD
+name: cd_lockbox
 
 on:
-  push:
-    branches:
-      - main
+  workflow_run:
+    workflows: ["ci_lockbox"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  COMPOSE_PROJECT_NAME: api-lockbox
+  IMAGE_NAME: api-lockbox
+  IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
-  test:
-    runs-on: self-hosted
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - run: go test ./...
-
   deploy:
-    needs: test
-    runs-on: self-hosted
+    name: Deploy Lockbox Production
+    runs-on: [self-hosted, linux, lockbox-production]
+    environment: production
+    timeout-minutes: 30
+    concurrency:
+      group: lockbox-production
+      cancel-in-progress: false
+
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+
+    defaults:
+      run:
+        shell: bash
 
     steps:
-      - name: Deploy
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
+      - name: Check latest commit
+        id: revision
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $HOME/deploy/lockbox/app/deploy.sh
+          set -euo pipefail
+
+          LATEST_SHA=$(curl -fsS --max-time 15 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/commits/main" | jq -er '.sha'
+          )
+
+          if [[ "$LATEST_SHA" != "$(git rev-parse HEAD)" ]]; then
+            echo "A newer commit exists on main. Skipping deployment."
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Validate deployment environment
+        id: validate
+        if: steps.revision.outputs.deploy == 'true'
+        env:
+          DEPLOY_DIR: ${{ vars.DEPLOY_DIR }}
+          BACKUP_ROOT: ${{ vars.BACKUP_DIR }}
+        run: |
+          set -euo pipefail
+
+          for dir in "$DEPLOY_DIR" "$BACKUP_ROOT"; do
+            if [[ "$dir" != /* || "$dir" == *[$'\r\n:,']* ]]; then
+              echo "::error::Use absolute deployment and backup paths without commas, colons or line breaks."
+              exit 1
+            fi
+          done
+
+          DEPLOY_DIR=$(realpath -m "$DEPLOY_DIR")
+          BACKUP_ROOT=$(realpath -m "$BACKUP_ROOT")
+          for dir in "$DEPLOY_DIR" "$BACKUP_ROOT"; do
+            if [[ "$dir" == / || "$dir" == *[$'\r\n:,']* ]]; then
+              echo "::error::Use non-root paths without commas, colons or line breaks."
+              exit 1
+            fi
+          done
+
+          BACKUP_DIR="$BACKUP_ROOT/backups"
+          ENV_FILE="$DEPLOY_DIR/.env"
+
+          if [[ ! -f "$ENV_FILE" || ! -s "$ENV_FILE" || ! -r "$ENV_FILE" ]]; then
+            echo "::error::Production .env is missing, empty or unreadable."
+            exit 1
+          fi
+          if [[ -L "$BACKUP_DIR" || -L "$DEPLOY_DIR/releases" ]]; then
+            echo "::error::Backup and release directories cannot be symlinks."
+            exit 1
+          fi
+          for link in "$DEPLOY_DIR/current" "$DEPLOY_DIR/previous"; do
+            if [[ -e "$link" && ! -L "$link" ]]; then
+              echo "::error::Existing current and previous paths must be symlinks."
+              exit 1
+            fi
+          done
+
+          docker version
+          docker compose version
+          # Keep the resolved configuration out of logs. Only return the host bind path.
+          setup_path=$(docker compose --env-file "$ENV_FILE" -f docker-compose.production.yaml \
+            config --no-path-resolution --format json | jq -er '
+              .services.api
+              | .environment as $app
+              | if ($app.APP_ENV | ascii_downcase | IN("production", "prod") | not) then
+                  error("APP_ENV must be production or prod")
+                elif ([$app.DB_URL, $app.REDIS_URL, $app.JWT_SECRET, $app.SMTP_HOST,
+                       $app.SMTP_PORT, $app.SMTP_USER, $app.SMTP_PASS] | any(. == null or . == "")) then
+                  error("Missing required database, Redis, JWT or SMTP settings")
+                else . end
+              | .volumes[]
+              | select(.type == "bind" and .target == "/run/secrets/opaque-setup")
+              | .source')
+          if [[ "$setup_path" != /* || ! -f "$setup_path" || ! -s "$setup_path" || ! -r "$setup_path" ]]; then
+            echo "::error::OPAQUE_SETUP_PATH must point to an existing, non-empty, readable file using an absolute path."
+            exit 1
+          fi
+
+          # Include stopped containers before Compose can create a different project.
+          containers=$(docker ps -a --format '{{.Names}}')
+          for name in api-lockbox lockbox-postgres lockbox-redis; do
+            if grep -Fxq "$name" <<< "$containers"; then
+              project=$(docker container inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$name")
+              if [[ "$project" != "$COMPOSE_PROJECT_NAME" ]]; then
+                echo "::error::$name belongs to a different Compose project."
+                exit 1
+              fi
+            fi
+          done
+
+          mkdir -p "$BACKUP_DIR" "$DEPLOY_DIR/releases"
+          chmod 700 "$BACKUP_DIR"
+          {
+            echo "DEPLOY_DIR=$DEPLOY_DIR"
+            echo "BACKUP_DIR=$BACKUP_DIR"
+            echo "COMPOSE_ENV_FILES=$ENV_FILE"
+          } >> "$GITHUB_ENV"
+
+      - name: Build API and migration image
+        id: build
+        if: steps.revision.outputs.deploy == 'true'
+        run: docker build -t "$IMAGE_NAME:$IMAGE_TAG" .
+
+      - name: Prepare release
+        id: prepare
+        if: steps.revision.outputs.deploy == 'true'
+        run: |
+          set -euo pipefail
+
+          RELEASE_DIR="$DEPLOY_DIR/releases/$IMAGE_TAG"
+          mkdir "$RELEASE_DIR"
+          cp docker-compose.production.yaml "$RELEASE_DIR/compose.yaml"
+          cat > "$RELEASE_DIR/override.yaml" <<EOF
+          services:
+            api:
+              image: $IMAGE_NAME:$IMAGE_TAG
+            migrate:
+              image: $IMAGE_NAME:$IMAGE_TAG
+          EOF
+
+          export COMPOSE_FILE="$RELEASE_DIR/compose.yaml:$RELEASE_DIR/override.yaml"
+          docker compose config --quiet
+          {
+            echo "RELEASE_DIR=$RELEASE_DIR"
+            echo "COMPOSE_FILE=$COMPOSE_FILE"
+          } >> "$GITHUB_ENV"
+
+      - name: Start PostgreSQL and Redis
+        id: infrastructure
+        if: steps.revision.outputs.deploy == 'true'
+        run: docker compose up -d --no-recreate --wait --wait-timeout 120 database redis
+
+      - name: Back up PostgreSQL
+        id: backup
+        if: steps.revision.outputs.deploy == 'true'
+        run: |
+          set -euo pipefail
+          umask 077
+
+          dump=$(mktemp "$BACKUP_DIR/.lockbox-XXXXXXXX")
+          trap 'rm -f -- "$dump"' EXIT
+          docker compose exec -T database \
+            sh -ec 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$dump"
+          test -s "$dump"
+          docker compose exec -T database pg_restore --list < "$dump" > /dev/null
+          mv "$dump" "$BACKUP_DIR/lockbox-$IMAGE_TAG.dump"
+
+      - name: Run database migrations
+        id: migrate
+        if: steps.revision.outputs.deploy == 'true'
+        run: docker compose run --rm --no-deps -T --pull never migrate
+
+      - name: Deploy API
+        id: deploy
+        if: steps.revision.outputs.deploy == 'true'
+        run: docker compose up -d --no-build --pull never --no-deps api
+
+      - name: Verify deployment
+        id: verify
+        if: steps.revision.outputs.deploy == 'true'
+        run: |
+          set -euo pipefail
+
+          body=$(mktemp)
+          trap 'rm -f -- "$body"' EXIT
+          for attempt in {1..20}; do
+            if api=$(docker compose ps -q --status running api) && [[ -n "$api" ]] &&
+              [[ "$(docker container inspect -f '{{.Config.Image}}' "$api")" == "$IMAGE_NAME:$IMAGE_TAG" ]] &&
+              status=$(curl -sS --max-time 3 -o "$body" -w '%{http_code}' http://127.0.0.1:8001/api/ping) &&
+              [[ "$status" == 200 ]] &&
+              jq -e '.success == true and .message == "pong"' "$body" > /dev/null
+            then
+              echo "Lockbox API is ready."
+              exit 0
+            fi
+            echo "Waiting for Lockbox API... ($attempt/20)"
+            if (( attempt < 20 )); then sleep 3; fi
+          done
+
+          echo "::error::Lockbox API failed to become ready."
+          docker compose ps -a
+          exit 1
+
+      - name: Save successful release
+        id: release
+        if: steps.verify.outcome == 'success'
+        run: |
+          set -euo pipefail
+
+          if [[ -L "$DEPLOY_DIR/current" ]]; then
+            ln -sfnT "$(readlink -f "$DEPLOY_DIR/current")" "$DEPLOY_DIR/previous"
+          fi
+          ln -sfnT "$RELEASE_DIR" "$DEPLOY_DIR/current"
+          touch "$RELEASE_DIR/.success"
+
+      - name: Retain seven days of backups and three successful releases
+        id: cleanup
+        if: steps.release.outcome == 'success'
+        run: |
+          set -euo pipefail
+
+          # Only manage dumps and marked releases named with this workflow's image tags.
+          tag_pattern='[0-9a-f]{40}-[0-9]+-[0-9]+'
+          find "$BACKUP_DIR" -maxdepth 1 -regextype posix-extended -type f \
+            -regex ".*/lockbox-$tag_pattern\.dump" -mmin +10080 -delete
+
+          find "$DEPLOY_DIR/releases" -mindepth 2 -maxdepth 2 -regextype posix-extended \
+            -type f -regex ".*/$tag_pattern/\.success" -printf '%T@ %P\n' |
+            sort -nr | tail -n +4 | while read -r _ marker; do
+              tag=${marker%/.success}
+              dir="$DEPLOY_DIR/releases/$tag"
+              [[ "$dir" -ef "$DEPLOY_DIR/current" || "$dir" -ef "$DEPLOY_DIR/previous" ]] && continue
+
+              image="$IMAGE_NAME:$tag"
+              if docker image inspect "$image" > /dev/null 2>&1; then
+                users=$(docker ps -aq --filter "ancestor=$image")
+                [[ -z "$users" ]] || continue
+                docker image rm "$image"
+              fi
+              rm -- "$dir/compose.yaml" "$dir/override.yaml" "$dir/.success"
+              rmdir "$dir"
+            done
+
+      - name: Deployment summary
+        if: always()
+        run: |
+          {
+            echo "## Lockbox production deployment"
+            echo "| Step | Result |"
+            echo "|---|---|"
+            echo "| Image | $IMAGE_NAME:$IMAGE_TAG |"
+            echo "| Commit | ${{ github.event.workflow_run.head_sha }} |"
+            echo "| Latest on main | ${{ steps.revision.outputs.deploy }} |"
+            echo "| Validation | ${{ steps.validate.outcome }} |"
+            echo "| Build | ${{ steps.build.outcome }} |"
+            echo "| Release configuration | ${{ steps.prepare.outcome }} |"
+            echo "| PostgreSQL and Redis | ${{ steps.infrastructure.outcome }} |"
+            echo "| Backup | ${{ steps.backup.outcome }} |"
+            echo "| Migration | ${{ steps.migrate.outcome }} |"
+            echo "| Deployment | ${{ steps.deploy.outcome }} |"
+            echo "| Verification | ${{ steps.verify.outcome }} |"
+            echo "| Save release | ${{ steps.release.outcome }} |"
+            echo "| Cleanup | ${{ steps.cleanup.outcome }} |"
+            echo "| Job | ${{ job.status }} |"
+            if [[ "${{ steps.deploy.outcome }}" == failure || "${{ steps.verify.outcome }}" == failure ]]; then
+              echo ""
+              echo "Manual recovery required. Check schema compatibility before rolling back the API."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

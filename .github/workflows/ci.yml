@@ -1,4 +1,4 @@
-name: CI
+name: ci_lockbox
 
 on:
   pull_request:
@@ -11,17 +11,29 @@ on:
       - dev
       - main
 
+permissions:
+  contents: read
+
+concurrency: 
+  # cancel outdate CI when new commits are pushed
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  test:
-    runs-on: self-hosted
+  ci:
+    name: Validate Lockbox Backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout Repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          # cache: false because I use self-hosted
           cache: false
 
       - run: go mod download
