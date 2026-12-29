@@ -22,7 +22,7 @@ concurrency:
 jobs:
   ci:
     name: Validate Lockbox Backend
-    runs-on: [linux, self-hosted]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
 
     steps:
@@ -34,7 +34,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          # cache: false because I use self-hosted
           cache: false
 
       - run: go mod download
