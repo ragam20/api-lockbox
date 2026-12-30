@@ -1,2 +1,5 @@
 .secret/
-secret/opaque-setup
+**/opaque-setup
+.env
+internal/config/development.yaml
+internal/config/production.yaml

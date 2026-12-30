@@ -112,15 +112,28 @@ jobs:
               | .environment as $app
               | if ($app.APP_ENV | ascii_downcase | IN("production", "prod") | not) then
                   error("APP_ENV must be production or prod")
+                elif $app.OPAQUE_SERVER_ID != "lockbox" then
+                  error("OPAQUE_SERVER_ID must match the frontend identity lockbox")
+                elif ($app.APP_TRUSTED_PROXY_IP // "") == "" then
+                  error("APP_TRUSTED_PROXY_IP is required for HTTPS migration")
                 elif ([$app.DB_URL, $app.REDIS_URL, $app.JWT_SECRET, $app.SMTP_HOST,
                        $app.SMTP_PORT, $app.SMTP_USER, $app.SMTP_PASS] | any(. == null or . == "")) then
                   error("Missing required database, Redis, JWT or SMTP settings")
                 else . end
               | .volumes[]
-              | select(.type == "bind" and .target == "/run/secrets/opaque-setup")
+              | select(.type == "bind" and .target == "/run/secrets/opaque-setup" and .read_only)
               | .source')
-          if [[ "$setup_path" != /* || ! -f "$setup_path" || ! -s "$setup_path" || ! -r "$setup_path" ]]; then
-            echo "::error::OPAQUE_SETUP_PATH must point to an existing, non-empty, readable file using an absolute path."
+          if [[ "$setup_path" != /* || -L "$setup_path" || ! -f "$setup_path" || ! -s "$setup_path" || ! -r "$setup_path" ]]; then
+            echo "::error::OPAQUE_SETUP_PATH must be an absolute path to a readable, non-empty file, without a symlink."
+            exit 1
+          fi
+          setup_path=$(realpath -e "$setup_path")
+          if [[ "$setup_path" == "$DEPLOY_DIR/releases/"* || "$setup_path" == "$GITHUB_WORKSPACE/"* ]]; then
+            echo "::error::Keep the OPAQUE setup outside releases and the checkout."
+            exit 1
+          fi
+          if [[ ! "$(stat -c %a "$setup_path")" =~ ^[46]00$ ]]; then
+            echo "::error::The OPAQUE setup must have permissions 0600 or 0400."
             exit 1
           fi
 
@@ -144,7 +157,7 @@ jobs:
             echo "COMPOSE_ENV_FILES=$ENV_FILE"
           } >> "$GITHUB_ENV"
 
-      - name: Build API and migration image
+      - name: Build API, migration and OPAQUE image
         id: build
         if: steps.revision.outputs.deploy == 'true'
         run: docker build -t "$IMAGE_NAME:$IMAGE_TAG" .
@@ -152,8 +165,15 @@ jobs:
       - name: Prepare release
         id: prepare
         if: steps.revision.outputs.deploy == 'true'
+        env:
+          OPAQUE_SETUP_SHA256: ${{ vars.OPAQUE_SETUP_SHA256 }}
         run: |
           set -euo pipefail
+
+          if [[ ! "$OPAQUE_SETUP_SHA256" =~ ^[a-fA-F0-9]{64}$ ]]; then
+            echo "::error::Set OPAQUE_SETUP_SHA256 to the approved SHA-256 fingerprint in the production environment."
+            exit 1
+          fi
 
           RELEASE_DIR="$DEPLOY_DIR/releases/$IMAGE_TAG"
           mkdir "$RELEASE_DIR"
@@ -162,6 +182,8 @@ jobs:
           services:
             api:
               image: $IMAGE_NAME:$IMAGE_TAG
+              environment:
+                OPAQUE_SETUP_SHA256: "$OPAQUE_SETUP_SHA256"
             migrate:
               image: $IMAGE_NAME:$IMAGE_TAG
           EOF
@@ -172,6 +194,13 @@ jobs:
             echo "RELEASE_DIR=$RELEASE_DIR"
             echo "COMPOSE_FILE=$COMPOSE_FILE"
           } >> "$GITHUB_ENV"
+
+      - name: Validate OPAQUE setup and trusted proxy
+        id: opaque
+        if: steps.revision.outputs.deploy == 'true'
+        run: |
+          docker compose run --rm --no-deps -T --pull never \
+            --entrypoint /app/lockbox_setup_opaque api --check
 
       - name: Start PostgreSQL and Redis
         id: infrastructure
@@ -282,6 +311,7 @@ jobs:
             echo "| Validation | ${{ steps.validate.outcome }} |"
             echo "| Build | ${{ steps.build.outcome }} |"
             echo "| Release configuration | ${{ steps.prepare.outcome }} |"
+            echo "| OPAQUE setup and trusted proxy | ${{ steps.opaque.outcome }} |"
             echo "| PostgreSQL and Redis | ${{ steps.infrastructure.outcome }} |"
             echo "| Backup | ${{ steps.backup.outcome }} |"
             echo "| Migration | ${{ steps.migrate.outcome }} |"
