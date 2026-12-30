@@ -1,6 +1,7 @@
 package security
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -55,6 +56,11 @@ func LoadOpaqueSetup(env *config.Env) (*opaque.Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read OPAQUE setup: %w", err)
 	}
+	if expected := env.App.OpaqueSetupSHA256; expected != "" {
+		if !strings.EqualFold(expected, fmt.Sprintf("%x", sha256.Sum256(data))) {
+			return nil, fmt.Errorf("OPAQUE setup does not match OPAQUE_SETUP_SHA256")
+		}
+	}
 
 	conf := opaque.DefaultConfiguration()
 	skm, err := conf.DecodeServerKeyMaterial(data)
@@ -63,6 +69,9 @@ func LoadOpaqueSetup(env *config.Env) (*opaque.Server, error) {
 	}
 	if len(skm.OPRFGlobalSeed) == 0 {
 		return nil, fmt.Errorf("OPAQUE setup is missing the global OPRF seed")
+	}
+	if string(skm.Identity) != env.App.OpaqueServerID {
+		return nil, fmt.Errorf("OPAQUE setup identity does not match OPAQUE_SERVER_ID")
 	}
 
 	server, err := conf.Server()

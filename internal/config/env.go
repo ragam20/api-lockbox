@@ -41,7 +41,12 @@ func NewEnv() (*Env, error) {
 }
 
 func NewOpaqueSetupEnv() (*Env, error) {
-	return loadEnv([]string{"app.opaque_server_id", "app.opaque_setup_path"})
+	return loadEnv([]string{
+		"app.opaque_server_id",
+		"app.opaque_setup_path",
+		"app.opaque_setup_sha256",
+		"app.trusted_proxy_ip",
+	})
 }
 
 func NewMigrationEnv() (*Env, error) {
@@ -223,6 +228,7 @@ func getKeys() []string {
 
 		"app.opaque_server_id",
 		"app.opaque_setup_path",
+		"app.opaque_setup_sha256",
 
 		"jwt.secret",
 		"jwt.expired",

@@ -14,6 +14,7 @@ type AppConfig struct {
 	TrustedProxyIP       string        `mapstructure:"trusted_proxy_ip"`
 	OpaqueServerID       string        `mapstructure:"opaque_server_id"`
 	OpaqueSetupPath      string        `mapstructure:"opaque_setup_path"`
+	OpaqueSetupSHA256    string        `mapstructure:"opaque_setup_sha256"`
 }
 
 type StorageConfig struct {
